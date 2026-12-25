@@ -120,7 +120,15 @@ export class AuthService {
     if(!result)throw invalidChallenge();return result;
   }
   async cancel(challenge:string){
-    await this.database.requireClient().mfaChallenge.deleteMany({where:{tokenHash:tokenHash(challenge)}});
+    const db=this.database.requireClient(),hash=tokenHash(challenge);
+    const candidate=await db.mfaChallenge.findUnique({where:{tokenHash:hash},select:{userId:true}});
+    if(!candidate)return;
+    await db.$transaction(async tx=>{
+      // Serialize cancellation with login, verification and recovery. A stale
+      // cancellation must never delete a newer challenge for the same account.
+      await tx.$queryRaw`SELECT id FROM "public"."app_users" WHERE id = ${candidate.userId}::uuid FOR UPDATE`;
+      await tx.mfaChallenge.deleteMany({where:{userId:candidate.userId,tokenHash:hash}});
+    });
   }
   async me(token?: string) {
     if (!token) throw unauthorized();

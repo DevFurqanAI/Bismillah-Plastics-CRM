@@ -1,3 +1,9 @@
+# v0.4.5 — A.5.8 authentication closure candidate
+
+- Serialize MFA cancellation with account-level challenge transitions; separate unconfirmed logout from session verification in the UI.
+- Add HTTP, isolated PostgreSQL and frontend session restoration regression checks. No new dependencies or migrations.
+- Defer Google Sign-In and trusted devices; document local verification and production security gates. Pending local verification.
+
 # v0.4.5-recovery.1 — A.5.5 recovery candidate
 
 - Single-use recovery codes, authenticated regeneration, restricted authenticator replacement, session rotation and tests.

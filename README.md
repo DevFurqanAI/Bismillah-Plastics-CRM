@@ -1,3 +1,7 @@
+# Bismillah Plastics CRM — Stage A.5.8 (v0.4.5 candidate)
+
+Apply over verified v0.4.5-recovery.1. See [authentication closure](docs/authentication-closure.md) for targeted changes, verification and deferred security requirements. No new dependencies or migrations. Preserve all existing environment files, enrollment, recovery backups and lockfile. Local development only.
+
 # Bismillah Plastics CRM — Stage A.5.3 (0.4.2 candidate)
 
 Apply over verified v0.4.1. See [authorization](docs/authorization.md) for installation, policy and verification. No new dependencies or migrations; keep existing .env files and lockfile. Local development only; browser login is next.

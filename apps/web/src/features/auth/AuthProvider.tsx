@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState, useCallback } f
 import type { ReactNode } from 'react';
 import { AuthError, loadSession, request, parseChallenge, parseRecoveryCodes, type Challenge } from './auth-api';
 type Session = Awaited<ReturnType<typeof loadSession>>;
-type State = { kind:'checking'|'guest'|'unavailable' } | { kind:'ready'; session:Session } | {kind:'mfa'; challenge:Challenge};
+type State = { kind:'checking'|'guest'|'unavailable'|'logout-unconfirmed' } | { kind:'ready'; session:Session } | {kind:'mfa'; challenge:Challenge};
 type Context = { state:State; busy:boolean; message:string; refresh:()=>Promise<void>; login:(email:string,password:string)=>Promise<void>; logout:()=>Promise<void>; verify:(code:string)=>Promise<void>; recover:(code:string)=>Promise<void>; generateRecovery:(password:string,code:string)=>Promise<string[]>; cancel:()=>Promise<void> };
 const AuthContext = createContext<Context|null>(null);
 export function useAuth() { const value=useContext(AuthContext); if (!value) throw new Error('Missing AuthProvider'); return value; }
@@ -66,7 +66,7 @@ export function AuthProvider({children}:{children:ReactNode}) {
   async function logout(){
     if(running.current)return;running.current=true;setBusy(true);setMessage('');
     try{await request('/auth/logout',{});setState({kind:'guest'});}
-    catch(e){setState({kind:'unavailable'});setMessage('Sign-out could not be confirmed. Retry sign-out before leaving this device.');}
+    catch{setState({kind:'logout-unconfirmed'});setMessage('Sign-out could not be confirmed. Retry sign-out before leaving this device.');}
     finally{running.current=false;setBusy(false);}
   }
   return <AuthContext.Provider value={{state,busy,message,refresh,login,logout,verify,recover,generateRecovery,cancel}}>{children}</AuthContext.Provider>;
