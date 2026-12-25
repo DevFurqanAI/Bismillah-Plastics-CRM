@@ -1,10 +1,11 @@
 // Explicit allowlists: unknown roles and permissions never grant access.
-export const permissions = ['account.read.self', 'users.read'] as const;
+const masterPermissions = ['products.read', 'products.write', 'customers.read', 'customers.write', 'suppliers.read', 'suppliers.write'] as const;
+export const permissions = ['account.read.self', 'users.read', ...masterPermissions] as const;
 export type Permission = typeof permissions[number];
 export type Role = 'SUPER_ADMIN' | 'OWNER';
 const grants: Readonly<Record<Role, readonly Permission[]>> = {
-  SUPER_ADMIN: ['account.read.self', 'users.read'],
-  OWNER: ['account.read.self'],
+  SUPER_ADMIN: ['account.read.self', 'users.read', ...masterPermissions],
+  OWNER: ['account.read.self', ...masterPermissions],
 };
 export function permissionsFor(role: string): readonly Permission[] {
   return role === 'SUPER_ADMIN' || role === 'OWNER' ? [...grants[role]] : [];

@@ -7,7 +7,7 @@ import { ACCESS } from '../dist/auth/access.decorators.js';
 import { createApp } from '../dist/app.js';
 
 test('permission registry uses explicit role allowlists and rejects unknown values', () => {
-  assert.deepEqual(permissionsFor('OWNER'), ['account.read.self']);
+  assert.deepEqual(permissionsFor('OWNER'), ['account.read.self', 'products.read', 'products.write', 'customers.read', 'customers.write', 'suppliers.read', 'suppliers.write']);
   assert.equal(hasPermissions('SUPER_ADMIN', ['account.read.self','users.read']), true);
   assert.equal(hasPermissions('OWNER', ['account.read.self','users.read']), false);
   for (const role of ['unknown','constructor','__proto__']) assert.deepEqual(permissionsFor(role), []);

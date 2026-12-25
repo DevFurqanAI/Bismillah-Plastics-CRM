@@ -1,0 +1,12 @@
+import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode } from 'react';
+import { useId, useState, useEffect } from 'react';
+export function PageHeader({title,description,actions}:{title:string;description?:string;actions?:ReactNode}){return <header className="page-heading"><div><h1>{title}</h1>{description&&<p>{description}</p>}</div>{actions&&<div className="page-actions">{actions}</div>}</header>}
+export function Panel({title,children}:{title?:string;children:ReactNode}){return <section className="card ui-panel">{title&&<h2>{title}</h2>}{children}</section>}
+export function Button({variant='primary',type='button',className='',...props}:ButtonHTMLAttributes<HTMLButtonElement>&{variant?:'primary'|'secondary'|'danger'}){return <button {...props} type={type} className={`ui-button ui-button-${variant} ${className}`}/>}
+export function Field({label,error,hint,id,...props}:InputHTMLAttributes<HTMLInputElement>&{label:string;error?:string;hint?:string}){const generated=useId();const name=id??generated;return <div className="ui-field"><label htmlFor={name}>{label}</label><input {...props} id={name} aria-invalid={error?true:undefined} aria-describedby={[hint?`${name}-hint`:null,error?`${name}-error`:null].filter(Boolean).join(' ')||undefined}/>{hint&&<small id={`${name}-hint`}>{hint}</small>}{error&&<small id={`${name}-error`} className="bad">{error}</small>}</div>}
+export type Tone='neutral'|'success'|'warning'|'danger'|'info';
+export function Status({tone='neutral',children}:{tone?:Tone;children:ReactNode}){return <span className={`ui-status ui-${tone}`}>{children}</span>}
+export function Notice({tone='info',children}:{tone?:Tone;children:ReactNode}){return <div role={tone==='danger'?'alert':'status'} className={`ui-notice ui-${tone}`}>{children}</div>}
+export function EmptyState({title,description,action}:{title:string;description:string;action?:ReactNode}){return <div className="ui-empty"><h2>{title}</h2><p>{description}</p>{action}</div>}
+export function LoadingState({label='Loading…'}:{label?:string}){return <div className="ui-loading" role="status"><span className="ui-spinner" aria-hidden="true"/>{label}</div>}
+export function Toast({message,onDismiss}:{message:string;onDismiss:()=>void}){const [visible,setVisible]=useState(true);useEffect(()=>{setVisible(true);},[message]);return visible&&message?<div className="ui-toast" role="status"><span>{message}</span><Button variant="secondary" onClick={()=>{setVisible(false);onDismiss();}}>Dismiss</Button></div>:null}

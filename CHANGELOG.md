@@ -1,3 +1,10 @@
+# v0.6.0 — A.7/A.8 + B.1–B.3 business master data candidate
+
+- Add separate PostgreSQL product, customer and supplier tables, unique normalized codes, exact PKR piecework rate, fixed cans per bundle, contact fields and status.
+- Add authenticated list/detail/create/update/status APIs with strict validation, search, filtering, stable pagination, explicit read/write permissions and optimistic revision checks.
+- Activate three business modules with full-page create/view/edit forms, status confirmation, shared server-paginated tables, responsive layout, error/empty/loading states and navigation.
+- Add isolated PostgreSQL, HTTP, validation and frontend regression tests. Preserve authentication behavior and existing migrations. No new dependencies. Pending local verification.
+
 # v0.4.5 — A.5.8 authentication closure candidate
 
 - Serialize MFA cancellation with account-level challenge transitions; separate unconfirmed logout from session verification in the UI.
@@ -51,3 +58,8 @@ Initial fresh repository. All archive files are new; no deletes or migrations. N
 - Add encrypted TOTP enrollment and password-bound, short-lived challenges.
 - Revoke existing password-only sessions; require TOTP to issue new sessions.
 - Add manual authenticator setup and test coverage. Recovery codes and QR enrollment remain pending.
+
+## 0.5.0 — Frontend foundation
+- Responsive workspace navigation, page headers, status and shared UI primitives.
+- Planned module labels; no fabricated business data.
+- Navigation regression tests; no dependency or database changes.

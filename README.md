@@ -1,3 +1,7 @@
+# Bismillah Plastics CRM — v0.6.0 business master data candidate
+
+First functional business release: products, customers and suppliers, reusable tables/forms and integrated foundation regression tests. Apply over v0.5.0 (or the combined update from verified v0.4.5). See [business master data](docs/business-masters.md) for field rules, migration, permissions, installation and acceptance. No new npm dependencies. Six additive migration checkpoints in total. Keep all existing credentials, MFA keys and recovery backups. Local development only.
+
 # Bismillah Plastics CRM — Stage A.5.8 (v0.4.5 candidate)
 
 Apply over verified v0.4.5-recovery.1. See [authentication closure](docs/authentication-closure.md) for targeted changes, verification and deferred security requirements. No new dependencies or migrations. Preserve all existing environment files, enrollment, recovery backups and lockfile. Local development only.
@@ -21,3 +25,6 @@ Open http://127.0.0.1:5173 with both servers running. Use the existing administr
 See [MFA setup and verification](docs/mfa.md) before applying the session-revoking migration.
 
 Account recovery candidate: see [recovery documentation](docs/recovery.md).
+
+## A.6 frontend foundation (v0.5.0)
+Responsive workspace, shared UI primitives and role-aware navigation. See [frontend foundation](docs/frontend-foundation.md). Business modules are not yet implemented.

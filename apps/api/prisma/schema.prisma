@@ -80,3 +80,55 @@ model RecoveryCode {
   @@id([userId, codeHash])
   @@map("recovery_codes")
 }
+
+model Product {
+  id             String   @id @default(uuid()) @db.Uuid
+  code           String   @unique @db.VarChar(40)
+  name           String   @db.VarChar(160)
+  material       String   @db.VarChar(8)
+  cansPerBundle  Int      @map("cans_per_bundle")
+  pieceworkRate  Decimal  @map("piecework_rate") @db.Decimal(14, 2)
+  notes          String   @default("") @db.VarChar(1000)
+  isActive       Boolean  @default(true) @map("is_active")
+  revision       Int      @default(1)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  @@index([isActive, name])
+  @@map("products")
+}
+
+model Customer {
+  id             String   @id @default(uuid()) @db.Uuid
+  code           String   @unique @db.VarChar(40)
+  name           String   @db.VarChar(160)
+  contactName    String   @default("") @map("contact_name") @db.VarChar(120)
+  phone          String   @default("") @db.VarChar(40)
+  email          String   @default("") @db.VarChar(254)
+  address        String   @default("") @db.VarChar(300)
+  city           String   @default("") @db.VarChar(100)
+  notes          String   @default("") @db.VarChar(1000)
+  isActive       Boolean  @default(true) @map("is_active")
+  revision       Int      @default(1)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  @@index([isActive, name])
+  @@map("customers")
+}
+
+model Supplier {
+  id             String   @id @default(uuid()) @db.Uuid
+  code           String   @unique @db.VarChar(40)
+  name           String   @db.VarChar(160)
+  contactName    String   @default("") @map("contact_name") @db.VarChar(120)
+  phone          String   @default("") @db.VarChar(40)
+  email          String   @default("") @db.VarChar(254)
+  address        String   @default("") @db.VarChar(300)
+  city           String   @default("") @db.VarChar(100)
+  notes          String   @default("") @db.VarChar(1000)
+  isActive       Boolean  @default(true) @map("is_active")
+  revision       Int      @default(1)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  @@index([isActive, name])
+  @@map("suppliers")
+}
