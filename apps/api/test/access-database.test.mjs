@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { createApp } from '../dist/app.js';
 import { createDatabaseClient } from '../dist/database/database.service.js';
 import { assertLocalDatabase } from '../dist/auth/bootstrap.js';
+import { completeMfa, installTestKey } from './mfa-helper.mjs';
 import { hashPassword } from '../dist/auth/password.js';
 
 test('live authorization: both roles, explicit permissions, fresh role changes and revoked sessions', async () => {
@@ -14,7 +15,7 @@ test('live authorization: both roles, explicit permissions, fresh role changes a
   const db=createDatabaseClient(url), old=process.env.DATABASE_URL;
   const emails=[randomUUID()+'@example.invalid',randomUUID()+'@example.invalid'];
   const password='test-only long passphrase';
-  const created=[]; let app;
+  const created=[]; let app; const restoreKey=installTestKey();
   try {
     assert.equal(await db.appUser.count(),0,'Test database must contain no accounts');
     const passwordHash=await hashPassword(password);
@@ -22,7 +23,7 @@ test('live authorization: both roles, explicit permissions, fresh role changes a
     process.env.DATABASE_URL=url;
     app=await createApp(); await app.listen(0,'127.0.0.1'); const base=await app.getUrl()+'/api/v1';
     const headers={Origin:'http://127.0.0.1:5173','X-BP-Request':'1','Content-Type':'application/json'};
-    const login=async email=>{const res=await fetch(base+'/auth/login',{method:'POST',headers,body:JSON.stringify({email,password})});assert.equal(res.status,200);return res.headers.get('set-cookie').split(';')[0];};
+    const login=async email=>{const res=await fetch(base+'/auth/login',{method:'POST',headers,body:JSON.stringify({email,password})});const {result}=await completeMfa(base+'/auth',headers,res);return result.headers.get('set-cookie').split(';')[0];};
     const [admin,owner]=[await login(emails[0]),await login(emails[1])];
     const get=(path,cookie)=>fetch(base+path,{headers:cookie?{Cookie:cookie}:{}});
     assert.equal((await get('/access/users/summary')).status,401);
@@ -45,7 +46,7 @@ test('live authorization: both roles, explicit permissions, fresh role changes a
     assert.equal((await fetch(base+'/auth/logout',{method:'POST',headers:{...headers,Cookie:owner}})).status,204);
   } finally {
     try { await app?.close(); } finally {
-      if(old===undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL=old;
+      restoreKey(); if(old===undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL=old;
       try { for(const user of created) await db.appUser.deleteMany({where:{id:user.id,email:user.email}}); } finally { await db.$disconnect(); }
     }
   }

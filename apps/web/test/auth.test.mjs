@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parseIdentity,parseAccess,request,AuthError} from '../src/features/auth/auth-api.ts';
+import {parseIdentity,parseAccess,request,AuthError,parseChallenge} from '../src/features/auth/auth-api.ts';
 test('identity and permissions reject invalid contracts',()=>{
  const identity={data:{id:'id',email:'test@example.com',displayName:'Test',role:'OWNER',isActive:true},expiresAt:'2027-01-01T00:00:00Z'};
  assert.deepEqual(parseIdentity(identity),identity);assert.throws(()=>parseIdentity({...identity,data:{...identity.data,isActive:false}}));assert.throws(()=>parseIdentity({...identity,expiresAt:'bad'}));
@@ -13,3 +13,5 @@ test('client sends cookie credentials and CSRF header and handles status',async(
  globalThis.fetch=async()=>{throw Error('offline');};await assert.rejects(request('/auth/me'),e=>e instanceof AuthError&&e.status===0);
  }finally{globalThis.fetch=original;}
 });
+
+test('MFA challenge response is validated and enrollment key is never accepted for verification-only response',()=>{const c={kind:'enroll',challenge:'a'.repeat(43),expiresAt:'2027-01-01T00:00:00Z',setupKey:'A'.repeat(32)};assert.deepEqual(parseChallenge(c),c);assert.throws(()=>parseChallenge({...c,kind:'verify'}));assert.throws(()=>parseChallenge({...c,setupKey:'bad'}));assert.deepEqual(parseChallenge({kind:'verify',challenge:c.challenge,expiresAt:c.expiresAt}),{kind:'verify',challenge:c.challenge,expiresAt:c.expiresAt});});

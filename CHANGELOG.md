@@ -35,3 +35,8 @@ Initial fresh repository. All archive files are new; no deletes or migrations. N
 ## 0.4.3 — Authenticated frontend
 - Branded login, session restoration, permission-aware routes and confirmed logout.
 - Frontend API contract tests; no dependency or schema changes.
+
+## 0.4.4 — Mandatory authenticator MFA (development)
+- Add encrypted TOTP enrollment and password-bound, short-lived challenges.
+- Revoke existing password-only sessions; require TOTP to issue new sessions.
+- Add manual authenticator setup and test coverage. Recovery codes and QR enrollment remain pending.

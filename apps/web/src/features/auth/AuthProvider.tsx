@@ -1,9 +1,9 @@
 import { createContext, useContext, useEffect, useRef, useState, useCallback } from 'react';
 import type { ReactNode } from 'react';
-import { AuthError, loadSession, request } from './auth-api';
+import { AuthError, loadSession, request, parseChallenge, type Challenge } from './auth-api';
 type Session = Awaited<ReturnType<typeof loadSession>>;
-type State = { kind:'checking'|'guest'|'unavailable' } | { kind:'ready'; session:Session };
-type Context = { state:State; busy:boolean; message:string; refresh:()=>Promise<void>; login:(email:string,password:string)=>Promise<void>; logout:()=>Promise<void> };
+type State = { kind:'checking'|'guest'|'unavailable' } | { kind:'ready'; session:Session } | {kind:'mfa'; challenge:Challenge};
+type Context = { state:State; busy:boolean; message:string; refresh:()=>Promise<void>; login:(email:string,password:string)=>Promise<void>; logout:()=>Promise<void>; verify:(code:string)=>Promise<void>; cancel:()=>Promise<void> };
 const AuthContext = createContext<Context|null>(null);
 export function useAuth() { const value=useContext(AuthContext); if (!value) throw new Error('Missing AuthProvider'); return value; }
 export function AuthProvider({children}:{children:ReactNode}) {
@@ -29,9 +29,20 @@ export function AuthProvider({children}:{children:ReactNode}) {
   },[state,refresh]);
   async function login(email:string,password:string){
     if(running.current)return; running.current=true;setBusy(true);setMessage('');
-    let issued=false;
-    try {await request('/auth/login',{email:email.trim(),password});issued=true;setState({kind:'ready',session:await loadSession()});}
-    catch(e){if(issued){setState({kind:'unavailable'});setMessage('Signed in, but account verification failed. Retry verification.');}else {setState({kind:'guest'});setMessage(e instanceof AuthError && e.status===401?'Invalid email or password.':e instanceof Error?e.message:'Sign-in failed.');}}
+    try {const challenge=parseChallenge(await request('/auth/login',{email:email.trim(),password}));setState({kind:'mfa',challenge});}
+    catch(e){setState({kind:'guest'});setMessage(e instanceof AuthError && e.status===401?'Invalid email or password.':e instanceof Error?e.message:'Sign-in failed.');}
+    finally{running.current=false;setBusy(false);}
+  }
+  async function verify(code:string){
+    if(running.current||state.kind!=='mfa')return;running.current=true;setBusy(true);setMessage('');let issued=false;
+    try{await request('/auth/mfa/verify',{challenge:state.challenge.challenge,code});issued=true;setState({kind:'ready',session:await loadSession()});}
+    catch(e){if(issued){setState({kind:'unavailable'});setMessage('Verification succeeded but session retrieval failed. Retry verification.');}else{setMessage(e instanceof AuthError&&e.status===401?'Code rejected or challenge expired. Try a fresh code or start again.':e instanceof Error?e.message:'Verification failed.');}}
+    finally{running.current=false;setBusy(false);}
+  }
+  async function cancel(){
+    if(running.current||state.kind!=='mfa')return;running.current=true;setBusy(true);setMessage('');
+    try{await request('/auth/mfa/cancel',{challenge:state.challenge.challenge});setState({kind:'guest'});}
+    catch{setMessage('Could not cancel the challenge. Retry or close this tab; the challenge expires in five minutes.');}
     finally{running.current=false;setBusy(false);}
   }
   async function logout(){
@@ -40,5 +51,5 @@ export function AuthProvider({children}:{children:ReactNode}) {
     catch(e){setState({kind:'unavailable'});setMessage('Sign-out could not be confirmed. Retry sign-out before leaving this device.');}
     finally{running.current=false;setBusy(false);}
   }
-  return <AuthContext.Provider value={{state,busy,message,refresh,login,logout}}>{children}</AuthContext.Provider>;
+  return <AuthContext.Provider value={{state,busy,message,refresh,login,logout,verify,cancel}}>{children}</AuthContext.Provider>;
 }

@@ -12,3 +12,6 @@ See [session authentication](docs/session-authentication.md) for migration and v
 
 ### v0.4.3 browser authentication
 Open http://127.0.0.1:5173 with both servers running. Use the existing administrator credentials. See docs/frontend-authentication.md.
+
+## Mandatory MFA (v0.4.4)
+See [MFA setup and verification](docs/mfa.md) before applying the session-revoking migration.

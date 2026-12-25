@@ -36,7 +36,10 @@ model AppUser {
   createdAt    DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt    DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
+  mfaSecret    String?     @map("mfa_secret") @db.Text
+  mfaLastStep  BigInt?     @map("mfa_last_step")
   sessions     AuthSession[]
+  mfaChallenge MfaChallenge?
 
   @@map("app_users")
 }
@@ -47,9 +50,22 @@ model AuthSession {
   tokenHash String   @unique @map("token_hash") @db.Char(64)
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+  mfaVerifiedAt DateTime @map("mfa_verified_at") @db.Timestamptz(3)
   user      AppUser  @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
   @@index([expiresAt])
   @@map("auth_sessions")
+}
+
+model MfaChallenge {
+  userId String @id @map("user_id") @db.Uuid
+  tokenHash String @unique @map("token_hash") @db.Char(64)
+  passwordStamp String @map("password_stamp") @db.Char(64)
+  pendingSecret String? @map("pending_secret") @db.Text
+  attempts Int @default(0)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+  user AppUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([expiresAt])
+  @@map("mfa_challenges")
 }

@@ -32,3 +32,11 @@ export async function loadSession() {
   if (identity.data.role !== access.role) throw new AuthError(0,'Account access changed. Please retry.');
   return { identity, access };
 }
+
+export type Challenge={kind:'enroll'|'verify';challenge:string;expiresAt:string;setupKey?:string};
+export function parseChallenge(x:unknown):Challenge{
+ if(!record(x)||(x.kind!=='enroll'&&x.kind!=='verify')||typeof x.challenge!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(x.challenge)||typeof x.expiresAt!=='string'||!Number.isFinite(Date.parse(x.expiresAt)))throw new AuthError(0,'Unexpected verification challenge.');
+ if(x.kind==='enroll'&&(typeof x.setupKey!=='string'||!/^[A-Z2-7]{32}$/.test(x.setupKey)))throw new AuthError(0,'Invalid enrollment response.');
+ if(x.kind==='verify'&&x.setupKey!==undefined)throw new AuthError(0,'Unexpected enrollment key.');
+ return {kind:x.kind,challenge:x.challenge,expiresAt:x.expiresAt,...(typeof x.setupKey==='string'?{setupKey:x.setupKey}:{})};
+}
