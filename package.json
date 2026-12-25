@@ -1,6 +1,6 @@
 {
   "name": "bismillah-plastics-crm",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "workspaces": [
     "apps/web",
@@ -8,7 +8,7 @@
   ],
   "engines": {
     "node": ">=24.11.0 <25",
-    "npm": ">=11 <12"
+    "npm": ">=11.21.3 <12"
   },
   "scripts": {
     "dev:web": "npm run dev -w @bp/web",
@@ -20,10 +20,21 @@
     "db:generate": "npm run db:generate -w @bp/api",
     "db:deploy": "npm run db:deploy -w @bp/api",
     "db:status": "npm run db:status -w @bp/api",
-    "db:test": "npm run db:test -w @bp/api"
+    "db:test": "npm run db:test -w @bp/api",
+    "dev:api:watch": "npm run dev:watch -w @bp/api",
+    "dev:api:serve": "npm run dev:serve -w @bp/api"
   },
+  "packageManager": "npm@11.21.3",
   "overrides": {
     "effect": "3.22.1",
     "mysql2": "3.25.0"
+  },
+  "allowScripts": {
+    "@prisma/engines@7.10.1": true,
+    "prisma@7.10.1": true,
+    "@scarf/scarf": false
+  },
+  "scarfSettings": {
+    "enabled": false
   }
 }

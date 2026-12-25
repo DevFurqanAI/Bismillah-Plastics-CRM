@@ -1,14 +1,13 @@
-# Bismillah Plastics CRM — Stage A.3 (0.2.0)
-Local-only development, no business records or authentication. Apply this update over verified v0.1.0. See docs/database-setup.md for exact Windows steps. No files need deletion. Do not overwrite local secrets or Git history.
+# Bismillah Plastics CRM — Stage A.4 (0.3.0 candidate)
+Apply over verified and committed v0.2.0. See docs/backend-infrastructure.md. Stop both servers; extract directly into the project root. No deletions, new migrations or database resets. Keep your local `.env`, lockfile and Git history.
 
-## Run
-1. Stop both servers. Verify clean Git working tree and v0.1.0 checkpoint. Extract update into project root.
-2. Create dedicated PostgreSQL role/database `bp_crm_dev` using the database setup guide. Do not reuse old CRM databases.
-3. Copy apps/api/.env.example to apps/api/.env if absent; edit the connection URL with your own URL-encoded password. Never share the real .env.
-4. From root: `npm install`, `npm run db:generate`, `npm run db:deploy`, `npm run db:status`, `npm run check`, `npm run db:test`, `npm audit`.
-5. In separate terminals: `npm run dev:api`, `npm run dev:web`. API 127.0.0.1:4000; web 127.0.0.1:5173. API dev compiles once; restart after edits. Web supports HMR.
-6. Open http://127.0.0.1:5173. PostgreSQL should read Ready. `Invoke-RestMethod http://127.0.0.1:4000/api/v1/health` should show status ok, service bismillah-api, database ready. Health HTTP 200 means API reachable; database unavailable produces status degraded. No production readiness implied.
-7. Check `git status`, `git diff`, and `git check-ignore apps/api/.env apps/api/src/generated/prisma/client.ts`. After all verification succeeds, commit including root package-lock.json, tag v0.2.0. Never commit generated client or secrets.
+From repository root, using Node 24 and npm 11.21.3 or newer within 11.x:
+1. `npm install` (reconcile the new manifests and existing lockfile).
+2. `npm ls effect mysql2` and `npm ls --all` (check dependency tree).
+3. `npm audit` and `npm audit --omit=dev`; `npm install-scripts ls` (review scripts; do not globally approve).
+4. `npm ci` (verify reproducibility); `npm run db:generate`; `npm run db:status`.
+5. `npm run check`; `npm run db:test`.
+6. `npm run dev:api` and `npm run dev:web` in separate terminals. Verify health and OpenAPI JSON at http://127.0.0.1:4000/api/v1/docs-json.
+7. Send outputs and updated lockfile before committing. Never send .env or credentials.
 
-## Review boundary
-Authoring environment cannot resolve npm registry and does not have the verified Node 24 environment or access to your PostgreSQL service. Installation, client generation, compilation, live migrations and tests are pending local verification. The smoke test intentionally does not require a database; the explicit db:test does require a live migrated development database and checks committed decimal persistence across clients. Send outputs and updated lockfile, not secrets. See docs/dependencies.md and docs/update-protocol.md.
+Local database setup: docs/database-setup.md. This patch does not alter existing migrations or introduce business data. No production use yet. Authoring environment cannot resolve npm registry, run Node 24 or access your PostgreSQL service; source and archive checks only, not a claim of successful local build.

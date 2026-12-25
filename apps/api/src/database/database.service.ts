@@ -1,4 +1,5 @@
 import { Injectable, type OnModuleDestroy } from '@nestjs/common';
+import { readDatabaseUrl } from '../config/environment.js';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../generated/prisma/client.js';
 
@@ -18,14 +19,8 @@ export class DatabaseService implements OnModuleDestroy {
   private readonly client: PrismaClient | undefined;
 
   constructor() {
-    const value = process.env.DATABASE_URL?.trim();
+    const value = readDatabaseUrl();
     if (!value) return;
-    let url: URL;
-    try { url = new URL(value); }
-    catch { throw new Error('Invalid DATABASE_URL configuration'); }
-    if (!['postgres:', 'postgresql:'].includes(url.protocol) || !url.hostname || !url.username || !url.password || url.pathname.length < 2 || url.password === 'REPLACE_WITH_ENCODED_PASSWORD') {
-      throw new Error('Invalid DATABASE_URL configuration');
-    }
     this.client = createDatabaseClient(value);
   }
 

@@ -1,0 +1,23 @@
+# Stage A.4 — Backend infrastructure
+
+Local-only release candidate 0.3.0. No authentication or business endpoints yet. The API continues to bind to 127.0.0.1:4000. Production mode explicitly fails closed. Same-origin Vite proxy is retained; direct browser requests from the two loopback Vite origins receive CORS headers. CORS is not authentication. Helmet supplies basic HTTP headers; HSTS and upgrade-insecure-requests are disabled only for the local HTTP environment. TLS, authentication, rate limits and production deployment remain future work.
+
+## API contracts
+- Health retains its established unwrapped response and HTTP 200 liveness semantics, including degraded database status.
+- New record endpoints should explicitly use `single(data)`; list endpoints use `paginated(data, paging, total)`. Do not wrap streams, exports, health or errors.
+- Bind `new SchemaPipe(schema)` at every input boundary (`@Body`, `@Query`, `@Param`). Use strict Zod objects, limits, and explicit conversions. This is opt-in per endpoint, not a global guarantee. Never accept unvalidated input based solely on a TS type. No business inputs exist yet.
+- Pagination: page 1, size 20 by default; page max 100000, size max 100; reject duplicate values, unknown fields, invalid or non-integer strings. Compose future search/filter schemas with these fields. Use stable database ordering. Counts and rows should use a consistent transaction snapshot when consistency matters.
+- Errors: `{error:{code,message,fieldErrors?,requestId}}`. Use `ApiError` only with fixed safe messages. Unknown failures return generic errors. Known Prisma errors map to conflict/not found/unavailable. Never retry non-idempotent writes blindly.
+- Server-generated UUID request IDs appear in response headers and error envelopes. Completion logs record method, status, duration and ID only; no query, payload, headers, credentials or exception detail. Nest framework logs are JSON; this is not a full audit trail or production logging/redaction policy.
+- OpenAPI JSON: http://127.0.0.1:4000/api/v1/docs-json. Generated from Nest Swagger metadata; interactive Swagger UI intentionally disabled to keep the local CSP intact. Only the health route is documented so far. Future routes need explicit schemas and response metadata.
+- Monetary API fields must use strings. `parseMoney` / `formatMoney` use bigint minor units for NUMERIC(14,2) amounts, with strict scale and range. Not a costing/rounding policy; fractional unit costs and intermediate multiplication need separate decimal rules. Never JSON serialize bigint directly.
+- Store instants as UTC timestamptz and business dates as SQL date where appropriate. `businessDateAt` uses Asia/Karachi; no payroll cutoff is decided here.
+
+## Development workflow
+Existing `npm run dev:api` still compiles and starts once. For automatic backend recompilation use three terminals: after `npm run db:generate` and `npm run build`, run `npm run dev:api:watch`, `npm run dev:api:serve`, and `npm run dev:web`. Stop any other API instance first. Compiler errors leave last successful output on disk; check compiler terminal before testing. No database reset or new migration.
+
+## Dependency decisions
+- Preserve exact verified direct dependencies from the supplied v0.2.0 lockfile; npm 11.21.3 is the new minimum. Preserve effect/mysql2 security overrides. Revisit when upstream releases a verified fix.
+- New: Helmet 8.3.0 (https://github.com/helmetjs/helmet/releases), Nest Swagger 12.1.3 (https://github.com/nestjs/swagger/releases), Zod stable 4.x >=4.6.7 (https://github.com/colinhacks/zod/releases). Zod avoids adding class-transformer, whose published release line has stagnated. Use only Zod v4. Lockfile resolves exact version; review compatibility and audit locally. No third-party logging package needed.
+- Install-script policy: inspect `npm install-scripts ls`, review official versioned package scripts and approve only necessary exact versions using npm's documented workflow (https://docs.npmjs.com/cli/v11/commands/npm-install-scripts/). Prisma engine and CLI scripts are expected but not independently inspected/approved by this patch. Do not globally allow scripts or bypass TLS. Strict enforcement deferred until a clean install with reviewed script approvals works on Windows and future target OSes.
+- Registry access unavailable in authoring container. New dependency resolution, peer compatibility, actual compilation, audits and integration tests must be performed locally. Existing lockfile is preserved in place, not fabricated or replaced. Run npm install once to reconcile manifests, then npm ci to verify reproducibility.

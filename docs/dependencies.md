@@ -19,3 +19,7 @@ Do not use --force or --legacy-peer-deps to suppress compatibility failures. Rev
 - Prisma 8 released 22 Dec 2026; Prisma 7 maintained until 22 Jun 2028. Selected 7.10.1 across CLI/client/adapter to retain familiar migration tooling; reevaluate v8 after stabilization. Prisma 6 unsupported. Official https://www.prisma.io/docs/orm/release-status and https://www.prisma.io/docs/guides/v7/frameworks/nestjs ; https://github.com/prisma/orm/releases
 - PostgreSQL driver pg 8.x and @types/pg 8.x. https://www.prisma.io/docs/guides/upgrade-prisma-orm/postgresql
 - Exact resolution and npm audit must run locally. Upstream release notes report dependency security updates in 7.10.1, but do not assume a clean audit. Do not force-install or suppress warnings.
+
+
+## Stage A.4 — 2026-12-25
+See docs/backend-infrastructure.md for official new dependency sources, verified baseline pins, npm policy and remaining local checks. Temporary root overrides effect 3.22.1 and mysql2 3.25.0 are preserved; npm 11.21.3 resolved the earlier invalid-tree reporting. Do not remove overrides without a fresh audit and regression tests.

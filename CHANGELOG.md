@@ -7,3 +7,10 @@
 
 # 0.1.0 — Stage A.2
 Initial fresh repository. All archive files are new; no deletes or migrations. No dependency installation performed in authoring environment. See README and docs for local verification and next gate.
+
+
+## 0.3.0 — Stage A.4 candidate (2026-12-25)
+- Preserve verified v0.2.0 dependency overrides and pin direct baseline versions. Raise npm minimum to 11.21.3.
+- Add local configuration checks, request IDs, JSON completion logs, sanitized errors, Helmet, CORS, OpenAPI JSON, reusable Zod validation, pagination, money and business-date utilities.
+- Add infrastructure tests and optional backend watch workflow. Health response and database schema unchanged.
+- Pending local dependency install, audit, build, regression and integration verification. No auth, Swagger UI or production deployment yet.
