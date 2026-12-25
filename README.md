@@ -1,3 +1,7 @@
+# Bismillah Plastics CRM — v0.7.0 sales and finished stock candidate
+
+Adds customer-specific pricing, stock opening and history, multi-product sales invoices, initial and later invoice-linked receipts, running customer ledgers, and printable invoice views. See [sales and finished stock](docs/sales-and-stock.md) for setup, business rules, testing and limitations. Apply over verified v0.6.0. Seven migration checkpoints, no new dependencies. Local development only; no production accounting or reversals yet.
+
 # Bismillah Plastics CRM — v0.6.0 business master data candidate
 
 First functional business release: products, customers and suppliers, reusable tables/forms and integrated foundation regression tests. Apply over v0.5.0 (or the combined update from verified v0.4.5). See [business master data](docs/business-masters.md) for field rules, migration, permissions, installation and acceptance. No new npm dependencies. Six additive migration checkpoints in total. Keep all existing credentials, MFA keys and recovery backups. Local development only.

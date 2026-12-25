@@ -1,5 +1,5 @@
 // Explicit allowlists: unknown roles and permissions never grant access.
-const masterPermissions = ['products.read', 'products.write', 'customers.read', 'customers.write', 'suppliers.read', 'suppliers.write'] as const;
+const masterPermissions = ['products.read', 'products.write', 'customers.read', 'customers.write', 'suppliers.read', 'suppliers.write','sales.read','sales.write','stock.read','stock.write'] as const;
 export const permissions = ['account.read.self', 'users.read', ...masterPermissions] as const;
 export type Permission = typeof permissions[number];
 export type Role = 'SUPER_ADMIN' | 'OWNER';

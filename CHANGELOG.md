@@ -1,3 +1,9 @@
+# v0.7.0 — B.4/B.5 sales, pricing and stock candidate
+
+- Add customer prices, finished stock, movements, invoices, lines, receipts and idempotency records with additive migration.
+- Post invoices and opening stock atomically with server-side validation, exact PKR arithmetic, stock locks, snapshots and safe same-key replay. Post invoice-linked receipts and query customer ledgers with running balances.
+- Add connected sales, price, ledger and stock pages, print view, permission-aware routes and tests. No new dependencies. Local compilation and PostgreSQL verification pending.
+
 # v0.6.0 — A.7/A.8 + B.1–B.3 business master data candidate
 
 - Add separate PostgreSQL product, customer and supplier tables, unique normalized codes, exact PKR piecework rate, fixed cans per bundle, contact fields and status.

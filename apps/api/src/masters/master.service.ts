@@ -29,6 +29,9 @@ export class MasterService {
   async productUpdate(id:string,input:ProductInput&{revision:number}) {
     const {revision,...data}=input;
     return this.database.requireClient().$transaction(async tx=>{
+      await tx.$queryRaw`SELECT id FROM products WHERE id=${id}::uuid FOR UPDATE`;
+      const stock=await tx.finishedStock.findUnique({where:{productId:id}});
+      if(stock&&stock.cansPerBundle!==data.cansPerBundle)throw new ApiError('PACKAGING_LOCKED','Bundle size is locked after stock registration. Use a new product code for a different bundle size.',409);
       const changed=await tx.product.updateMany({where:{id,revision},data:{...data,revision:{increment:1}}});
       if(!changed.count) { if(!await tx.product.findUnique({where:{id},select:{id:true}})) missing(); stale(); }
       return single(await tx.product.findUniqueOrThrow({where:{id}}));

@@ -1,13 +1,13 @@
 {
   "name": "@bp/web",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test test/auth.test.mjs test/navigation.test.mjs test/master.test.mjs"
+    "test": "node --experimental-strip-types --test test/auth.test.mjs test/navigation.test.mjs test/master.test.mjs test/sales.test.mjs"
   },
   "dependencies": {
     "react": "19.3.1",

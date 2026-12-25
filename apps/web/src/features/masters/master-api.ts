@@ -5,7 +5,7 @@ export class BusinessError extends Error {
  constructor(status:number,message:string,fields:Record<string,string>={},code=''){super(message);this.status=status;this.fields=fields;this.code=code;}
 }
 const record=(x:unknown):x is Record<string,unknown>=>typeof x==='object'&&x!==null&&!Array.isArray(x);
-async function request(path:string,method='GET',body?:object,signal?:AbortSignal):Promise<unknown>{
+export async function request(path:string,method='GET',body?:object,signal?:AbortSignal):Promise<unknown>{
  const timeout=new AbortController(),timer=setTimeout(()=>timeout.abort(),15000);
  const abort=()=>timeout.abort();signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();
  try{
@@ -15,7 +15,7 @@ async function request(path:string,method='GET',body?:object,signal?:AbortSignal
    const error=record(data)&&record(data.error)?data.error:{};
    const fields:Record<string,string>=Object.create(null);
    if(record(error.fieldErrors))for(const [key,value] of Object.entries(error.fieldErrors))if(Array.isArray(value)&&typeof value[0]==='string')fields[key]=value[0];
-   const message=res.status===401?'Your session has expired. Sign in again.':res.status===403?'You do not have permission for this action.':res.status===409&&error.code==='STALE_RECORD'?'This record has changed. Reload it before saving again.':res.status===409&&error.code==='CONFLICT'?'This record code already exists. Choose a unique code.':res.status===409?'The operation conflicts with current data. Reload and retry.':res.status===404?'Record not found.':res.status===400?'Please correct the entered details.':'The service could not complete the request.';
+   const message=res.status===401?'Your session has expired. Sign in again.':res.status===403?'You do not have permission for this action.':res.status===409&&error.code==='STALE_RECORD'?'This record has changed. Reload it before saving again.':res.status===409&&error.code==='CONFLICT'?'This record code already exists. Choose a unique code.':res.status===409&&typeof error.message==='string'?error.message:res.status===409?'The operation conflicts with current data. Reload and retry.':res.status===404?'Record not found.':res.status===400?'Please correct the entered details.':'The service could not complete the request.';
    throw new BusinessError(res.status,message,fields,typeof error.code==='string'?error.code:'');
   }
   return data;
