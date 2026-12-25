@@ -1,3 +1,4 @@
+import { ApiError } from '../common/http/api-error.js';
 import { Injectable, type OnModuleDestroy } from '@nestjs/common';
 import { readDatabaseUrl } from '../config/environment.js';
 import { PrismaPg } from '@prisma/adapter-pg';
@@ -22,6 +23,11 @@ export class DatabaseService implements OnModuleDestroy {
     const value = readDatabaseUrl();
     if (!value) return;
     this.client = createDatabaseClient(value);
+  }
+
+  requireClient(): PrismaClient {
+    if (!this.client) throw new ApiError('DATABASE_UNAVAILABLE', 'Database temporarily unavailable.', 503);
+    return this.client;
   }
 
   async status(): Promise<DatabaseStatus> {

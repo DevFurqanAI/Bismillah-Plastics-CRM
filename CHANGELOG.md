@@ -1,3 +1,8 @@
+# v0.4.1 — A.5.2
+
+- Local password login, current user and logout; hashed PostgreSQL sessions, expiry, origin checks and bounded login attempts.
+- Preserve existing users, migrations and dependencies.
+
 # 0.2.0 — Stage A.3
 - Dedicated PostgreSQL development database; Prisma 7.10.1 with PostgreSQL adapter.
 - Foundation probe migration, database lifecycle, truthful readiness and live persistence test.

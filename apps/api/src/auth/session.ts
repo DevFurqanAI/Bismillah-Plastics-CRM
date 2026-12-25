@@ -1,0 +1,40 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { ApiError } from '../common/http/api-error.js';
+import { readEnvironment } from '../config/environment.js';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+
+export const SESSION_SECONDS = 8 * 60 * 60;
+export const COOKIE_NAME = 'bp_dev_session';
+export const tokenHash = (token: string) => createHash('sha256').update(token).digest('hex');
+export const newToken = () => randomBytes(32).toString('base64url');
+export function readSessionCookie(req: IncomingMessage): string | undefined {
+  const matches = (req.headers.cookie ?? '').split(';').map(v => v.trim()).filter(v => v.startsWith(COOKIE_NAME + '='));
+  if (matches.length !== 1) return undefined;
+  const token = matches[0].slice(COOKIE_NAME.length + 1);
+  return /^[A-Za-z0-9_-]{43}$/.test(token) ? token : undefined;
+}
+export function writeSessionCookie(res: ServerResponse, token?: string): void {
+  // Loopback HTTP only. Production must use HTTPS and Secure, with a separate cookie name.
+  res.setHeader('Set-Cookie', `${COOKIE_NAME}=${token ?? ''}; Path=/api/v1; HttpOnly; SameSite=Strict; Max-Age=${token ? SESSION_SECONDS : 0}`);
+}
+export function requireTrustedWrite(req: IncomingMessage): void {
+  const origins: readonly string[] = readEnvironment().allowedOrigins;
+  if (typeof req.headers.origin !== 'string' || !origins.includes(req.headers.origin) || req.headers['x-bp-request'] !== '1') {
+    throw new ApiError('FORBIDDEN', 'Access denied.', 403);
+  }
+}
+export class LoginLimiter {
+  private start = 0;
+  private total = 0;
+  private active = 0;
+  private readonly counts = new Map<string, number>();
+  enter(email: string, now = Date.now()): () => void {
+    if (now - this.start >= 60_000 || now < this.start) { this.start = now; this.total = 0; this.counts.clear(); }
+    const key = tokenHash(email);
+    const count = this.counts.get(key) ?? 0;
+    if (this.total >= 20 || count >= 5 || this.active >= 2) throw new ApiError('RATE_LIMITED', 'Too many login attempts. Try again shortly.', 429);
+    this.total++; this.active++; this.counts.set(key, count + 1);
+    let released = false;
+    return () => { if (!released) { released = true; this.active--; } };
+  }
+}

@@ -15,8 +15,8 @@ export async function createApp() {
     app.use(requestContext);
     // Local HTTP only. Keep CSP enabled, but do not force HTTPS on loopback.
     app.use(helmet({ strictTransportSecurity: false, contentSecurityPolicy: { directives: { upgradeInsecureRequests: null } } }));
-    app.enableCors({ origin: [...config.allowedOrigins], credentials: false,
-      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'], allowedHeaders: ['Content-Type', 'Authorization'], exposedHeaders: ['X-Request-Id'] });
+    app.enableCors({ origin: [...config.allowedOrigins], credentials: true,
+      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'], allowedHeaders: ['Content-Type', 'Authorization', 'X-BP-Request'], exposedHeaders: ['X-Request-Id'] });
     app.setGlobalPrefix('api/v1');
     app.useGlobalFilters(new ApiExceptionFilter(app.get(HttpAdapterHost)));
     app.enableShutdownHooks();

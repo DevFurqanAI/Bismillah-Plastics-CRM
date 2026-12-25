@@ -5,6 +5,8 @@ import { createDatabaseClient } from '../database/database.service.js';
 import { assertLocalDatabase, BootstrapClosedError, bootstrapInitialAdmin, parseInitialIdentity } from './bootstrap.js';
 import { assertNewPassword } from './password.js';
 
+class SafeInputError extends Error {}
+
 async function main(): Promise<void> {
   if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error('Run this command in an interactive terminal, not through a pipe.');
   if (process.env.NODE_ENV === 'production') throw new Error('Production setup is not enabled.');
@@ -30,14 +32,15 @@ async function main(): Promise<void> {
   }
   try {
     if (await client.appUser.count() !== 0) throw new BootstrapClosedError();
-    console.log('Initial Super Admin setup (local only). No login endpoint exists yet.');
+    console.log('Initial Super Admin setup (local only). Account setup is not available through HTTP.');
     const email = await ask('Email: ');
     const displayName = await ask('Display name: ');
-    const identity = parseInitialIdentity(email, displayName);
+    let identity: ReturnType<typeof parseInitialIdentity>;
+    try { identity = parseInitialIdentity(email, displayName); } catch { throw new SafeInputError('Provide a valid email and display name.'); }
     const password = await secret('Password (15–128 characters, hidden): ');
-    assertNewPassword(password);
+    try { assertNewPassword(password); } catch { throw new SafeInputError('Password must contain 15–128 characters without control characters.'); }
     const confirmation = await secret('Confirm password (hidden): ');
-    if (password !== confirmation) throw new Error('Passwords do not match. No account was created.');
+    if (password !== confirmation) throw new SafeInputError('Passwords do not match. No account was created.');
     if (controller.signal.aborted) throw new Error('Setup cancelled.');
     const result = await bootstrapInitialAdmin(client, { ...identity, password });
     console.log(`Super Admin created. Account ID: ${result.id}`);
@@ -49,7 +52,7 @@ async function main(): Promise<void> {
 
 // Avoid printing database URLs, SQL, password hashes, input data, or stack traces.
 main().catch(error => {
-  if (error instanceof BootstrapClosedError) console.error(error.message);
+  if (error instanceof BootstrapClosedError || error instanceof SafeInputError) console.error(error.message);
   else console.error('Setup did not report success. Check configuration, migration, terminal input and password policy; then retry. A retry cannot create another account if one exists.');
   process.exitCode = 1;
 });
