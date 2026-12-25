@@ -13,3 +13,9 @@ Public official references reviewed; package registry access in the authoring co
 - Prisma: https://www.prisma.io/docs/orm/release-status (ORM selection deferred to A.3)
 
 Do not use --force or --legacy-peer-deps to suppress compatibility failures. Review npm audit output; do not assume zero vulnerabilities or force-upgrade blindly. Additional UI/auth/database packages are deliberately deferred until needed.
+
+## Stage A.3 — 2026-12-25
+- Verified baseline lockfile: Nest 12.7.6, React 19.3.1, React Router 8.5.5, TypeScript 6.0.3, Vite 8.4.6, Tailwind 4.3.5. Existing dependency ranges unchanged.
+- Prisma 8 released 22 Dec 2026; Prisma 7 maintained until 22 Jun 2028. Selected 7.10.1 across CLI/client/adapter to retain familiar migration tooling; reevaluate v8 after stabilization. Prisma 6 unsupported. Official https://www.prisma.io/docs/orm/release-status and https://www.prisma.io/docs/guides/v7/frameworks/nestjs ; https://github.com/prisma/orm/releases
+- PostgreSQL driver pg 8.x and @types/pg 8.x. https://www.prisma.io/docs/guides/upgrade-prisma-orm/postgresql
+- Exact resolution and npm audit must run locally. Upstream release notes report dependency security updates in 7.10.1, but do not assume a clean audit. Do not force-install or suppress warnings.

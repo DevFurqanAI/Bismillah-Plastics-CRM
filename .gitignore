@@ -12,3 +12,5 @@ backups/
 *.dump
 *.pem
 *.key
+
+apps/api/src/generated/prisma/

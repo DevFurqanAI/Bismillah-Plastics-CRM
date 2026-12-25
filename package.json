@@ -1,6 +1,6 @@
 {
   "name": "bismillah-plastics-crm",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "workspaces": [
     "apps/web",
@@ -16,6 +16,14 @@
     "build": "npm run build --workspaces",
     "typecheck": "npm run typecheck --workspaces",
     "test": "npm run test -w @bp/api",
-    "check": "npm run typecheck && npm run build && npm test"
+    "check": "npm run typecheck && npm run build && npm test",
+    "db:generate": "npm run db:generate -w @bp/api",
+    "db:deploy": "npm run db:deploy -w @bp/api",
+    "db:status": "npm run db:status -w @bp/api",
+    "db:test": "npm run db:test -w @bp/api"
+  },
+  "overrides": {
+    "effect": "3.22.1",
+    "mysql2": "3.25.0"
   }
 }

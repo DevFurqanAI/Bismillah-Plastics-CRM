@@ -1,17 +1,14 @@
-# Bismillah Plastics CRM — Stage A.2 (0.1.0)
-Fresh local-development foundation. No old prototype code, database, authentication or business records. Do not use in production.
+# Bismillah Plastics CRM — Stage A.3 (0.2.0)
+Local-only development, no business records or authentication. Apply this update over verified v0.1.0. See docs/database-setup.md for exact Windows steps. No files need deletion. Do not overwrite local secrets or Git history.
 
-## Windows 11 / PowerShell
-1. Create a new empty project folder (not the old AI Studio project). Extract this ZIP directly into it so package.json is at the root. Open that folder in VS Code.
-2. Verify Node 24 LTS (>=24.11, latest 24.x patch recommended) and npm 11: `node -v`, `npm -v`, `git --version`. If needed, update Node from nodejs.org first.
-3. From the root run `npm install` once (creates the single root package-lock.json). Do not force-install on errors.
-4. Run `npm run check` and `npm audit`. Send complete error output if anything fails. The archive has no lockfile because the authoring environment cannot reach npm; installation/build/test/audit not independently verified there.
-5. Terminal 1: `npm run dev:api`. Terminal 2: `npm run dev:web`. API uses 127.0.0.1:4000; Vite uses 127.0.0.1:5173. No database or Docker needed. API dev script compiles once; restart after TypeScript edits. Web supports HMR.
-6. Open http://127.0.0.1:5173. Foundation screen should report Web Running and API Reachable. In another terminal `Invoke-RestMethod http://127.0.0.1:4000/api/v1/health`. Expected status ok, service bismillah-api, database not-configured. Stop API with Ctrl+C, click Check API again, confirm Not reachable; restart and retry.
-7. After checking, `git init`, `git add .`, `git status`, `git commit -m "Initialize Bismillah Plastics CRM foundation"`. Review staged files before commit. Keep package-lock.json; use npm ci for repeat installs.
+## Run
+1. Stop both servers. Verify clean Git working tree and v0.1.0 checkpoint. Extract update into project root.
+2. Create dedicated PostgreSQL role/database `bp_crm_dev` using the database setup guide. Do not reuse old CRM databases.
+3. Copy apps/api/.env.example to apps/api/.env if absent; edit the connection URL with your own URL-encoded password. Never share the real .env.
+4. From root: `npm install`, `npm run db:generate`, `npm run db:deploy`, `npm run db:status`, `npm run check`, `npm run db:test`, `npm audit`.
+5. In separate terminals: `npm run dev:api`, `npm run dev:web`. API 127.0.0.1:4000; web 127.0.0.1:5173. API dev compiles once; restart after edits. Web supports HMR.
+6. Open http://127.0.0.1:5173. PostgreSQL should read Ready. `Invoke-RestMethod http://127.0.0.1:4000/api/v1/health` should show status ok, service bismillah-api, database ready. Health HTTP 200 means API reachable; database unavailable produces status degraded. No production readiness implied.
+7. Check `git status`, `git diff`, and `git check-ignore apps/api/.env apps/api/src/generated/prisma/client.ts`. After all verification succeeds, commit including root package-lock.json, tag v0.2.0. Never commit generated client or secrets.
 
-## Scope
-React + Vite + Tailwind, direct routing, actual official emblem, color tokens, a Nest API health endpoint, same-origin proxy, HTTP smoke test, architecture/update documentation. No demo transactions, no auth, no database or offline claims. Later stages introduce actual database and business logic. Keep existing PostgreSQL service/database untouched until A.3.
-
-## Review
-Read docs/dependencies.md and docs/update-protocol.md. Source is reviewed statically; the actual install, peer resolution, compilation, runtime and browser checks must be run locally. Send the root package-lock.json and npm run check / npm audit outputs before the next phase. Do not send credentials.
+## Review boundary
+Authoring environment cannot resolve npm registry and does not have the verified Node 24 environment or access to your PostgreSQL service. Installation, client generation, compilation, live migrations and tests are pending local verification. The smoke test intentionally does not require a database; the explicit db:test does require a live migrated development database and checks committed decimal persistence across clients. Send outputs and updated lockfile, not secrets. See docs/dependencies.md and docs/update-protocol.md.
