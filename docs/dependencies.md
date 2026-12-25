@@ -1,0 +1,15 @@
+# Dependency review — 2026-12-25
+Public official references reviewed; package registry access in the authoring container failed (DNS EAI_AGAIN). Exact resolved versions, peer requirements, deprecated transitive packages, integrity and audit results require the first local npm install. Manifest ranges restrict major releases; Vite and TypeScript restrict minor lines. The first local package-lock.json is authoritative; subsequent installs use npm ci.
+
+- Node release schedule: https://nodejs.org/en/about/previous-releases and https://github.com/nodejs/Release (24 maintained through April 2028)
+- React: https://www.npmjs.com/package/react (19.3.1 listed)
+- Vite: https://vite.dev/releases and https://www.npmjs.com/package/vite (8.4 line); https://github.com/vitejs/vite-plugin-react (6.3 line)
+- Tailwind: https://tailwindcss.com/docs/installation/using-vite and https://www.npmjs.com/package/tailwindcss (4.3 line)
+- Router: https://reactrouter.com/upgrading/v7 and https://www.npmjs.com/package/react-router (8.5 line)
+- Nest: https://docs.nestjs.com/first-steps and https://github.com/nestjs/docs.nestjs.com/blob/master/content/migration.md (12, TypeScript 6)
+- TypeScript 6: https://devblogs.microsoft.com/typescript/announcing-typescript-6-0/ ; 7.1 is current but 6 selected for compiler API compatibility, not because it is latest.
+- Lucide: https://www.npmjs.com/package/lucide-react (1.96 line; install when used rather than unused dependency)
+- PostgreSQL: https://www.postgresql.org/support/versioning/
+- Prisma: https://www.prisma.io/docs/orm/release-status (ORM selection deferred to A.3)
+
+Do not use --force or --legacy-peer-deps to suppress compatibility failures. Review npm audit output; do not assume zero vulnerabilities or force-upgrade blindly. Additional UI/auth/database packages are deliberately deferred until needed.

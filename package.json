@@ -1,0 +1,21 @@
+{
+  "name": "bismillah-plastics-crm",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "apps/web",
+    "apps/api"
+  ],
+  "engines": {
+    "node": ">=24.11.0 <25",
+    "npm": ">=11 <12"
+  },
+  "scripts": {
+    "dev:web": "npm run dev -w @bp/web",
+    "dev:api": "npm run dev -w @bp/api",
+    "build": "npm run build --workspaces",
+    "typecheck": "npm run typecheck --workspaces",
+    "test": "npm run test -w @bp/api",
+    "check": "npm run typecheck && npm run build && npm test"
+  }
+}
