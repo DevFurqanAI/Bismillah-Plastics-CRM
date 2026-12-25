@@ -17,3 +17,24 @@ model FoundationProbe {
 
   @@map("foundation_probe")
 }
+
+// Authentication identities are separate from employee and worker records.
+enum AppUserRole {
+  SUPER_ADMIN
+  OWNER
+
+  @@map("app_user_role")
+}
+
+model AppUser {
+  id           String      @id @default(uuid()) @db.Uuid
+  email        String      @unique @db.VarChar(254)
+  displayName  String      @map("display_name") @db.VarChar(100)
+  passwordHash String      @map("password_hash") @db.Text
+  role         AppUserRole
+  isActive     Boolean     @default(true) @map("is_active")
+  createdAt    DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("app_users")
+}

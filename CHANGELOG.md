@@ -14,3 +14,9 @@ Initial fresh repository. All archive files are new; no deletes or migrations. N
 - Add local configuration checks, request IDs, JSON completion logs, sanitized errors, Helmet, CORS, OpenAPI JSON, reusable Zod validation, pagination, money and business-date utilities.
 - Add infrastructure tests and optional backend watch workflow. Health response and database schema unchanged.
 - Pending local dependency install, audit, build, regression and integration verification. No auth, Swagger UI or production deployment yet.
+
+## 0.4.0 — Stage A.5.1 candidate (2026-12-25)
+- Add account identities, role enum, normalized unique email, Argon2id hashes and additive migration.
+- Local-only one-time administrator bootstrap with hidden password prompt and serialized transaction; no HTTP account creation or login.
+- Add password tests and dedicated authentication test database integration test. Preserve existing database, migration history and npm policy; pin Zod to observed version.
+- Pending local install, audit, build, migration and tests. No production deployment.

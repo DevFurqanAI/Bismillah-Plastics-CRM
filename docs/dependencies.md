@@ -23,3 +23,6 @@ Do not use --force or --legacy-peer-deps to suppress compatibility failures. Rev
 
 ## Stage A.4 — 2026-12-25
 See docs/backend-infrastructure.md for official new dependency sources, verified baseline pins, npm policy and remaining local checks. Temporary root overrides effect 3.22.1 and mysql2 3.25.0 are preserved; npm 11.21.3 resolved the earlier invalid-tree reporting. Do not remove overrides without a fresh audit and regression tests.
+
+## Stage A.5.1 — 2026-12-25
+See docs/authentication-foundation.md for Argon2id package, cost policy and local verification. Preserve version-specific Prisma script approvals, explicit Scarf denial and analytics opt-out, root overrides and npm 11.21.3 floor. New native dependency requires local install-script review.

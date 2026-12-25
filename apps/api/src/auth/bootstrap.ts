@@ -1,0 +1,45 @@
+import { z } from 'zod';
+import type { PrismaClient } from '../generated/prisma/client.js';
+import { assertNewPassword, hashPassword } from './password.js';
+
+const identitySchema = z.strictObject({
+  email: z.string().trim().toLowerCase().max(254).pipe(z.email()),
+  displayName: z.string().trim().min(2).max(100).refine(value => !/[\u0000-\u001f\u007f-\u009f]/u.test(value)),
+});
+
+export class BootstrapClosedError extends Error {
+  constructor() { super('Initial administrator setup is closed because a user already exists.'); }
+}
+
+export function parseInitialIdentity(email: string, displayName: string) {
+  const parsed = identitySchema.safeParse({ email, displayName });
+  if (!parsed.success) throw new Error('Provide a valid email (up to 254 characters) and name (2–100 characters).');
+  return parsed.data;
+}
+
+export function assertLocalDatabase(url: string, database: 'bp_crm_dev' | 'bp_crm_auth_test'): void {
+  const parsed = new URL(url);
+  if (!['postgres:', 'postgresql:'].includes(parsed.protocol) ||
+      !['127.0.0.1', 'localhost', '[::1]'].includes(parsed.hostname) ||
+      parsed.pathname !== `/${database}` ||
+      (parsed.searchParams.has('schema') && parsed.searchParams.get('schema') !== 'public')) {
+    throw new Error(`This command requires the local ${database} database in the public schema.`);
+  }
+}
+
+// Local bootstrap only: no HTTP route calls this service. Refuse if ANY account exists.
+export async function bootstrapInitialAdmin(client: PrismaClient, input: { email: string; displayName: string; password: string }) {
+  const identity = parseInitialIdentity(input.email, input.displayName);
+  assertNewPassword(input.password);
+  if (await client.appUser.count() !== 0) throw new BootstrapClosedError();
+  const passwordHash = await hashPassword(input.password);
+  return client.$transaction(async tx => {
+    // Constant SQL (no user input). Serialize initial account creation across clients.
+    await tx.$executeRaw`LOCK TABLE "public"."app_users" IN SHARE ROW EXCLUSIVE MODE`;
+    if (await tx.appUser.count() !== 0) throw new BootstrapClosedError();
+    return tx.appUser.create({
+      data: { ...identity, passwordHash, role: 'SUPER_ADMIN', isActive: true },
+      select: { id: true, email: true, displayName: true, role: true, isActive: true, createdAt: true },
+    });
+  }, { isolationLevel: 'ReadCommitted', maxWait: 5000, timeout: 10000 });
+}
