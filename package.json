@@ -1,6 +1,6 @@
 {
   "name": "bismillah-plastics-crm",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "private": true,
   "workspaces": [
     "apps/web",
@@ -15,7 +15,7 @@
     "dev:api": "npm run dev -w @bp/api",
     "build": "npm run build --workspaces",
     "typecheck": "npm run typecheck --workspaces",
-    "test": "npm run test -w @bp/api",
+    "test": "npm run test -w @bp/api && npm run test -w @bp/web",
     "check": "npm run typecheck && npm run build && npm test",
     "db:generate": "npm run db:generate -w @bp/api",
     "db:deploy": "npm run db:deploy -w @bp/api",

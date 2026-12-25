@@ -9,3 +9,6 @@ Use Node 24 and npm 11.21.3+ within 11.x. `npm install`; review `npm install-scr
 
 ## v0.4.1
 See [session authentication](docs/session-authentication.md) for migration and verification instructions. Browser login UI and production deployment are not enabled.
+
+### v0.4.3 browser authentication
+Open http://127.0.0.1:5173 with both servers running. Use the existing administrator credentials. See docs/frontend-authentication.md.

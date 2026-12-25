@@ -31,3 +31,7 @@ Initial fresh repository. All archive files are new; no deletes or migrations. N
 - Local-only one-time administrator bootstrap with hidden password prompt and serialized transaction; no HTTP account creation or login.
 - Add password tests and dedicated authentication test database integration test. Preserve existing database, migration history and npm policy; pin Zod to observed version.
 - Pending local install, audit, build, migration and tests. No production deployment.
+
+## 0.4.3 — Authenticated frontend
+- Branded login, session restoration, permission-aware routes and confirmed logout.
+- Frontend API contract tests; no dependency or schema changes.
