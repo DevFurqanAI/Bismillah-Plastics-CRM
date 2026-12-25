@@ -1,3 +1,8 @@
+# v0.4.5-recovery.1 — A.5.5 recovery candidate
+
+- Single-use recovery codes, authenticated regeneration, restricted authenticator replacement, session rotation and tests.
+- No new dependencies. One additive migration. Pending local verification.
+
 # v0.4.2 — A.5.3 candidate
 
 - Global fail-closed controller access guard, role and permission registry, current identity decorator, and trusted-origin checks for unsafe controller methods.

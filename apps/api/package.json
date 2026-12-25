@@ -1,6 +1,6 @@
 {
   "name": "@bp/api",
-  "version": "0.4.4",
+  "version": "0.4.5-recovery.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,7 +8,7 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "start": "node --env-file-if-exists=.env --enable-source-maps dist/main.js",
-    "test": "npm run build && node --test test/health.test.mjs test/infrastructure.test.mjs test/password.test.mjs test/session.test.mjs test/access.test.mjs test/mfa.test.mjs",
+    "test": "npm run build && node --test test/health.test.mjs test/infrastructure.test.mjs test/password.test.mjs test/session.test.mjs test/access.test.mjs test/mfa.test.mjs test/recovery.test.mjs",
     "db:generate": "prisma generate",
     "db:deploy": "prisma migrate deploy",
     "db:status": "prisma migrate status",
@@ -17,7 +17,7 @@
     "dev:serve": "node --watch --env-file-if-exists=.env --enable-source-maps dist/main.js",
     "auth:bootstrap": "npm run build && node --env-file=.env dist/auth/bootstrap-cli.js",
     "auth:test:deploy": "prisma migrate deploy --config prisma7.auth-test.config.ts",
-    "auth:test:db": "npm run build && node --test --test-concurrency=1 test/auth-database.test.mjs test/session-database.test.mjs test/access-database.test.mjs test/mfa-database.test.mjs",
+    "auth:test:db": "npm run build && node --test --test-concurrency=1 test/auth-database.test.mjs test/session-database.test.mjs test/access-database.test.mjs test/mfa-database.test.mjs test/recovery-database.test.mjs",
     "auth:mfa:key": "node scripts/setup-mfa-key.mjs"
   },
   "dependencies": {

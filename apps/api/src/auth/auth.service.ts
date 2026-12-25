@@ -4,6 +4,7 @@ import { ApiError } from '../common/http/api-error.js';
 import { hashPassword, verifyPassword } from './password.js';
 import { LoginLimiter, newToken, tokenHash, SESSION_SECONDS } from './session.js';
 import { readMfaKey, newSecret, encryptSecret, decryptSecret, matchTotp } from './mfa-crypto.js';
+import { newRecoveryCodes, recoveryHash } from './recovery.js';
 const publicUser = { id: true, email: true, displayName: true, role: true, isActive: true } as const;
 const invalidLogin = () => new ApiError('INVALID_CREDENTIALS', 'Invalid email or password.', 401);
 const unauthorized = () => new ApiError('UNAUTHORIZED', 'Authentication required.', 401);
@@ -12,6 +13,7 @@ function key(){try{return readMfaKey();}catch{throw new ApiError('MFA_UNAVAILABL
 @Injectable()
 export class AuthService {
   private readonly limiter = new LoginLimiter();
+  private readonly securityLimiter = new LoginLimiter();
   private dummyHash?: Promise<string>;
   constructor(private readonly database: DatabaseService) {}
   async login(email: string, password: string, oldToken?: string) {
@@ -34,7 +36,7 @@ export class AuthService {
         // One pending challenge per account. A fresh valid password replaces the previous one.
         const setupKey=current.mfaSecret===null?newSecret():undefined;
         const pendingSecret=setupKey?encryptSecret(setupKey,user.id,encryptionKey):null;
-        const fields={tokenHash:tokenHash(challenge),passwordStamp:tokenHash(current.passwordHash),pendingSecret,expiresAt,attempts:0};
+        const fields={tokenHash:tokenHash(challenge),passwordStamp:tokenHash(current.passwordHash),pendingSecret,expiresAt,attempts:0,replacing:false};
         await tx.mfaChallenge.upsert({where:{userId:user.id},create:{userId:user.id,...fields},update:fields});
         return { kind:setupKey?'enroll' as const:'verify' as const,challenge,expiresAt,...(setupKey?{setupKey}: {}) };
       });
@@ -51,19 +53,69 @@ export class AuthService {
       const user=await tx.appUser.findUnique({where:{id:candidate.userId}});
       const now=new Date();
       if(!pending||pending.tokenHash!==hash||!user?.isActive||pending.passwordStamp!==tokenHash(user.passwordHash)||pending.expiresAt<=now||pending.attempts>=5)return null;
-      const ciphertext=user.mfaSecret??pending.pendingSecret;
-      if(!ciphertext||((user.mfaSecret===null)!==(pending.pendingSecret!==null)))return null;
+      const replacing=pending.replacing;
+      const ciphertext=replacing?pending.pendingSecret:(user.mfaSecret??pending.pendingSecret);
+      if(!ciphertext||(replacing?user.mfaSecret===null:((user.mfaSecret===null)!==(pending.pendingSecret!==null))))return null;
       const secret=decryptSecret(ciphertext,user.id,encryptionKey);
-      const step=matchTotp(secret,code,now.getTime(),user.mfaLastStep);
+      const step=matchTotp(secret,code,now.getTime(),replacing?null:user.mfaLastStep);
       // Return normally so failed-attempt increments are committed, not rolled back.
       if(step===null){await tx.mfaChallenge.update({where:{userId:user.id},data:{attempts:{increment:1}}});return null;}
       await tx.appUser.update({where:{id:user.id},data:{mfaSecret:ciphertext,mfaLastStep:step}});
       await tx.mfaChallenge.delete({where:{userId:user.id}});
-      if(user.mfaSecret===null)await tx.authSession.deleteMany({where:{userId:user.id}});
+      if(user.mfaSecret===null||replacing)await tx.authSession.deleteMany({where:{userId:user.id}});
+      if(replacing)await tx.recoveryCode.deleteMany({where:{userId:user.id}});
       const token=newToken(),expiresAt=new Date(now.getTime()+SESSION_SECONDS*1000);
       await tx.authSession.create({data:{userId:user.id,tokenHash:tokenHash(token),expiresAt,mfaVerifiedAt:now}});
       const {id,email,displayName,role,isActive}=user;
       return {token,data:{id,email,displayName,role,isActive},expiresAt};
+    });
+    if(!result)throw invalidChallenge();return result;
+  }
+  async recoveryStatus(userId:string){
+    return {remaining:await this.database.requireClient().recoveryCode.count({where:{userId}})};
+  }
+  async generateRecovery(userId:string, sessionToken:string|undefined, password:string, code:string){
+    if(!sessionToken)throw unauthorized();
+    const release=this.securityLimiter.enter(userId);
+    try{
+      const db=this.database.requireClient(), encryptionKey=key();
+      const snapshot=await db.appUser.findUnique({where:{id:userId},select:{passwordHash:true,isActive:true}});
+      if(!snapshot?.isActive||!await verifyPassword(snapshot.passwordHash,password))throw invalidLogin();
+      const result=await db.$transaction(async tx=>{
+        await tx.$queryRaw`SELECT id FROM "public"."app_users" WHERE id = ${userId}::uuid FOR UPDATE`;
+        const user=await tx.appUser.findUnique({where:{id:userId}}),now=new Date();
+        const session=await tx.authSession.findFirst({where:{userId,tokenHash:tokenHash(sessionToken),expiresAt:{gt:now}}});
+        if(!session||!user?.isActive||!user.mfaSecret||user.passwordHash!==snapshot.passwordHash)return null;
+        const step=matchTotp(decryptSecret(user.mfaSecret,userId,encryptionKey),code,now.getTime(),user.mfaLastStep);
+        if(step===null)return null;
+        const codes=newRecoveryCodes();
+        await tx.appUser.update({where:{id:userId},data:{mfaLastStep:step}});
+        await tx.recoveryCode.deleteMany({where:{userId}});
+        await tx.recoveryCode.createMany({data:codes.map(c=>({userId,codeHash:recoveryHash(userId,c)}))});
+        await tx.mfaChallenge.deleteMany({where:{userId}});
+        await tx.authSession.deleteMany({where:{userId}});
+        const token=newToken(),expiresAt=new Date(now.getTime()+SESSION_SECONDS*1000);
+        await tx.authSession.create({data:{userId,tokenHash:tokenHash(token),expiresAt,mfaVerifiedAt:now}});
+        return {token,codes,remaining:codes.length,expiresAt};
+      });
+      if(!result)throw invalidChallenge();return result;
+    }finally{release();}
+  }
+  async recover(challenge:string,code:string){
+    const db=this.database.requireClient(),encryptionKey=key(),hash=tokenHash(challenge);
+    const candidate=await db.mfaChallenge.findUnique({where:{tokenHash:hash},select:{userId:true}});
+    if(!candidate)throw invalidChallenge();
+    const result=await db.$transaction(async tx=>{
+      const userId=candidate.userId;
+      await tx.$queryRaw`SELECT id FROM "public"."app_users" WHERE id = ${userId}::uuid FOR UPDATE`;
+      const pending=await tx.mfaChallenge.findUnique({where:{userId}}),user=await tx.appUser.findUnique({where:{id:userId}}),now=new Date();
+      if(!pending||pending.tokenHash!==hash||pending.replacing||pending.pendingSecret!==null||pending.expiresAt<=now||pending.attempts>=5||!user?.isActive||!user.mfaSecret||pending.passwordStamp!==tokenHash(user.passwordHash))return null;
+      const deleted=await tx.recoveryCode.deleteMany({where:{userId,codeHash:recoveryHash(userId,code)}});
+      if(deleted.count!==1){await tx.mfaChallenge.update({where:{userId},data:{attempts:{increment:1}}});return null;}
+      const next=newToken(),setupKey=newSecret(),expiresAt=new Date(now.getTime()+300000);
+      await tx.authSession.deleteMany({where:{userId}});
+      await tx.mfaChallenge.update({where:{userId},data:{tokenHash:tokenHash(next),pendingSecret:encryptSecret(setupKey,userId,encryptionKey),replacing:true,expiresAt,attempts:0}});
+      return {kind:'enroll' as const,challenge:next,expiresAt,setupKey};
     });
     if(!result)throw invalidChallenge();return result;
   }

@@ -40,6 +40,7 @@ model AppUser {
   mfaLastStep  BigInt?     @map("mfa_last_step")
   sessions     AuthSession[]
   mfaChallenge MfaChallenge?
+  recoveryCodes RecoveryCode[]
 
   @@map("app_users")
 }
@@ -63,9 +64,19 @@ model MfaChallenge {
   tokenHash String @unique @map("token_hash") @db.Char(64)
   passwordStamp String @map("password_stamp") @db.Char(64)
   pendingSecret String? @map("pending_secret") @db.Text
+  replacing Boolean @default(false)
   attempts Int @default(0)
   expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
   user AppUser @relation(fields: [userId], references: [id], onDelete: Cascade)
   @@index([expiresAt])
   @@map("mfa_challenges")
+}
+
+model RecoveryCode {
+  userId String @map("user_id") @db.Uuid
+  codeHash String @map("code_hash") @db.Char(64)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  user AppUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@id([userId, codeHash])
+  @@map("recovery_codes")
 }

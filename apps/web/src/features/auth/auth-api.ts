@@ -40,3 +40,11 @@ export function parseChallenge(x:unknown):Challenge{
  if(x.kind==='verify'&&x.setupKey!==undefined)throw new AuthError(0,'Unexpected enrollment key.');
  return {kind:x.kind,challenge:x.challenge,expiresAt:x.expiresAt,...(typeof x.setupKey==='string'?{setupKey:x.setupKey}:{})};
 }
+
+const recoveryPattern=/^[0-9a-f]{8}(?:-[0-9a-f]{8}){3}$/;
+export function parseRecoveryStatus(x:unknown):number{
+ if(!record(x)||typeof x.remaining!=='number'||!Number.isInteger(x.remaining)||x.remaining<0||x.remaining>10)throw new AuthError(0,'Unexpected recovery status.');return x.remaining;
+}
+export function parseRecoveryCodes(x:unknown):string[]{
+ if(!record(x)||!Array.isArray(x.codes)||x.codes.length!==10||!x.codes.every(c=>typeof c==='string'&&recoveryPattern.test(c))||new Set(x.codes).size!==10||x.remaining!==10)throw new AuthError(0,'Unexpected recovery codes response.');return x.codes as string[];
+}

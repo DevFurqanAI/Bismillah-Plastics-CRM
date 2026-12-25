@@ -14,3 +14,6 @@ backups/
 *.key
 
 apps/api/src/generated/prisma/
+
+# Private one-time account recovery exports
+bismillah-recovery-codes*.txt

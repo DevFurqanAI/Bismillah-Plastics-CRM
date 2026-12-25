@@ -15,3 +15,5 @@ Open http://127.0.0.1:5173 with both servers running. Use the existing administr
 
 ## Mandatory MFA (v0.4.4)
 See [MFA setup and verification](docs/mfa.md) before applying the session-revoking migration.
+
+Account recovery candidate: see [recovery documentation](docs/recovery.md).
