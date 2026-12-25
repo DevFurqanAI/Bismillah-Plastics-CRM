@@ -1,0 +1,31 @@
+import { Injectable, type CanActivate, type ExecutionContext } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
+import { ApiError } from '../common/http/api-error.js';
+import { ACCESS, type AccessPolicy, type AuthenticatedRequest } from './access.decorators.js';
+import { hasPermissions, permissionsFor } from './access-policy.js';
+import { AuthService } from './auth.service.js';
+import { readSessionCookie, requireTrustedWrite } from './session.js';
+
+@Injectable()
+export class AccessGuard implements CanActivate {
+  constructor(private readonly reflector: Reflector, private readonly auth: AuthService) {}
+  async canActivate(ctx: ExecutionContext): Promise<boolean> {
+    if (ctx.getType() !== 'http') throw new ApiError('FORBIDDEN', 'Access denied.', 403);
+    const policy = this.reflector.get<AccessPolicy>(ACCESS, ctx.getHandler());
+    const request = ctx.switchToHttp().getRequest<AuthenticatedRequest>();
+    const response = ctx.switchToHttp().getResponse<{ setHeader(name: string, value: string): void }>();
+    // Apply CSRF checks even on explicitly public controller writes (login/logout).
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method ?? '')) requireTrustedWrite(request);
+    if (policy?.kind === 'public') return true;
+    response.setHeader('Cache-Control', 'no-store');
+    const identity = await this.auth.me(readSessionCookie(request));
+    // An unclassified route is denied even to a valid Super Admin.
+    if (policy?.kind !== 'authenticated' || permissionsFor(identity.data.role).length === 0 ||
+        (policy.roles !== undefined && !policy.roles.includes(identity.data.role)) ||
+        (policy.permissions !== undefined && !hasPermissions(identity.data.role, policy.permissions))) {
+      throw new ApiError('FORBIDDEN', 'Access denied.', 403);
+    }
+    request.identity = identity;
+    return true;
+  }
+}

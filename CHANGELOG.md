@@ -1,3 +1,9 @@
+# v0.4.2 — A.5.3 candidate
+
+- Global fail-closed controller access guard, role and permission registry, current identity decorator, and trusted-origin checks for unsafe controller methods.
+- Real self-permissions and Super Admin account summary endpoints; isolated authorization tests.
+- Preserve existing session contracts, migrations, dependencies and installation-script approvals. Pending local verification.
+
 # v0.4.1 — A.5.2
 
 - Local password login, current user and logout; hashed PostgreSQL sessions, expiry, origin checks and bounded login attempts.

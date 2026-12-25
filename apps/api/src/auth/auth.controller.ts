@@ -1,5 +1,6 @@
+import { CurrentIdentity, Public, RequireAccess, type Identity } from './access.decorators.js';
 import { Body, Controller, Get, Header, HttpCode, Post, Req, Res } from '@nestjs/common';
-import { ApiBody, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBody, ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { z } from 'zod';
 import { SchemaPipe } from '../common/validation/schema.pipe.js';
@@ -10,6 +11,7 @@ const loginSchema = z.strictObject({ email: z.string().trim().toLowerCase().max(
 @Controller('auth')
 export class AuthController {
   constructor(private readonly auth: AuthService) {}
+  @Public()
   @Post('login') @HttpCode(200) @Header('Cache-Control', 'no-store')
   @ApiOperation({ summary: 'Authenticate locally and issue a revocable cookie session' })
   @ApiBody({ schema: { type: 'object', required: ['email','password'], properties: { email: { type: 'string', format: 'email' }, password: { type: 'string', format: 'password' } } } })
@@ -19,9 +21,13 @@ export class AuthController {
     writeSessionCookie(res, token);
     return safe;
   }
+  @RequireAccess({ permissions: ['account.read.self'] })
+  @ApiCookieAuth('session')
   @Get('me') @Header('Cache-Control', 'no-store')
   @ApiOperation({ summary: 'Return current authenticated user' })
-  me(@Req() req: IncomingMessage) { return this.auth.me(readSessionCookie(req)); }
+  me(@CurrentIdentity() identity: Identity) { return identity; }
+  // Idempotent even for expired or missing cookies; CSRF checks still apply.
+  @Public()
   @Post('logout') @HttpCode(204) @Header('Cache-Control', 'no-store')
   @ApiOperation({ summary: 'Revoke current session and clear its cookie' })
   async logout(@Req() req: IncomingMessage, @Res({ passthrough: true }) res: ServerResponse): Promise<void> {

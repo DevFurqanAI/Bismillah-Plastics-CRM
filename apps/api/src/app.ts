@@ -20,7 +20,7 @@ export async function createApp() {
     app.setGlobalPrefix('api/v1');
     app.useGlobalFilters(new ApiExceptionFilter(app.get(HttpAdapterHost)));
     app.enableShutdownHooks();
-    const document = SwaggerModule.createDocument(app, new DocumentBuilder().setTitle('Bismillah Plastics CRM API').setVersion('1.0').setDescription('Local development API. Not a production deployment.').build());
+    const document = SwaggerModule.createDocument(app, new DocumentBuilder().setTitle('Bismillah Plastics CRM API').setVersion('1.0').addCookieAuth('bp_dev_session', { type: 'apiKey', in: 'cookie' }, 'session').setDescription('Local development API. Not a production deployment.').build());
     // JSON-only documentation: avoids relaxing CSP for interactive Swagger UI.
     SwaggerModule.setup('api/v1/docs', app, document, { ui: false, raw: ['json'] });
     return app;

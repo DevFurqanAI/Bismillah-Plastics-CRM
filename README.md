@@ -1,3 +1,7 @@
+# Bismillah Plastics CRM — Stage A.5.3 (0.4.2 candidate)
+
+Apply over verified v0.4.1. See [authorization](docs/authorization.md) for installation, policy and verification. No new dependencies or migrations; keep existing .env files and lockfile. Local development only; browser login is next.
+
 # Bismillah Plastics CRM — Stage A.5.1 (0.4.0 candidate)
 Apply over verified and committed v0.3.0. See docs/authentication-foundation.md for complete installation, separate auth test DB, verification and initial administrator instructions. Stop all servers/compiler watchers before installing. Extract directly into project root; no manual deletions. Preserve .env, Git history, existing data and package-lock.json. New migration is additive.
 
