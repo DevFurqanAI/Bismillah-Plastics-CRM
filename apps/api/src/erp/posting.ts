@@ -4,6 +4,9 @@ import { formatMoney, parseMoney } from '../common/utils/money.js';
 import type { Prisma, PrismaClient } from '../generated/prisma/client.js';
 
 export type Tx = Prisma.TransactionClient;
+/// Matches the transaction timeout below: the lock wait and the posting work
+/// share one budget, so neither is cut short by the pool's per-statement cap.
+export const POSTING_TIMEOUT_MS = 20000;
 export const day = (value: string) => new Date(value + 'T00:00:00.000Z');
 export function conflict(code: string, message: string): never { throw new ApiError(code, message, 409); }
 export function found<T>(row: T | null): T {
@@ -15,7 +18,17 @@ export function active<T extends {isActive: boolean}>(row: T): T {
   return row;
 }
 
+/// Serialises every money- and stock-moving write behind one advisory lock.
+///
+/// The pool caps each statement (see POSTING_TIMEOUT_MS and the database
+/// service), which is right for ordinary queries and wrong for this one: the
+/// lock statement *blocks* until the lock frees, so the pool's cap would kill
+/// a legitimate wait long before the transaction's own budget expired. Raising
+/// it for the remainder of this transaction makes the 20s/10s budget below mean
+/// what it says. SET LOCAL reverts at commit or rollback, so no other query is
+/// affected.
 export async function lockPosting(tx: Tx) {
+  await tx.$executeRawUnsafe(`SET LOCAL statement_timeout = ${POSTING_TIMEOUT_MS}`);
   await tx.$queryRaw`SELECT pg_advisory_xact_lock(80364001)::text`;
 }
 
@@ -36,7 +49,7 @@ export async function post<T>(
     const resultId = await create(tx);
     await tx.erpRequest.create({data: {id: input.requestId, actorId, fingerprint, resultId}});
     return {data: await read(tx, resultId)};
-  }, {timeout: 20000, maxWait: 10000});
+  }, {timeout: POSTING_TIMEOUT_MS, maxWait: 10000});
 }
 
 export async function paymentAccount(tx: Tx, id: string, date: Date, allowInactive = false) {

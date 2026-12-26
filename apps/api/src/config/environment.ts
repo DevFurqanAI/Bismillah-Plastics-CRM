@@ -7,6 +7,15 @@ export function readDatabaseUrl(env: NodeJS.ProcessEnv = process.env): string | 
   if (!['postgres:', 'postgresql:'].includes(url.protocol) || !url.hostname || !url.username || !url.password || url.pathname.length < 2 || url.password === 'REPLACE_WITH_ENCODED_PASSWORD') {
     throw new Error('Invalid DATABASE_URL configuration');
   }
+  // A password containing an unescaped '@' or '/' still parses, just wrongly:
+  // the credentials end at the first '@', so part of the real host becomes the
+  // password, a password fragment becomes the host, and the remainder lands in
+  // the database name. Every field is then present and the URL looks valid,
+  // which is why this needs its own check — otherwise the first sign of trouble
+  // is a connection error naming a host that was never typed.
+  if (/[@:/]/.test(url.pathname.slice(1))) {
+    throw new Error('Invalid DATABASE_URL configuration: percent-encode reserved characters in the password');
+  }
   return value;
 }
 

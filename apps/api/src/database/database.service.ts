@@ -6,11 +6,36 @@ import { PrismaClient } from '../generated/prisma/client.js';
 
 export type DatabaseStatus = 'not-configured' | 'ready' | 'unavailable';
 
-export function createDatabaseClient(connectionString: string): PrismaClient {
+/// Per-statement and connection budgets.
+///
+/// Two seconds is right for a database on loopback and far too tight for a
+/// managed one across a network, where the round trip alone can approach it.
+/// Rather than pick one number for both, the defaults stay strict locally and
+/// relax in production, and either can be overridden for an unusually distant
+/// database. The posting transaction raises its own statement timeout further
+/// while it holds the advisory lock — see POSTING_TIMEOUT_MS.
+function budget(env: NodeJS.ProcessEnv, key: string, fallback: number): number {
+  const raw = env[key]?.trim();
+  if (!raw) return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 100 || value > 120000) throw new Error(`Invalid ${key} configuration`);
+  return value;
+}
+
+export function databaseBudgets(env: NodeJS.ProcessEnv = process.env) {
+  const remote = (env.NODE_ENV ?? 'development') === 'production';
+  return {
+    connectionTimeoutMillis: budget(env, 'DB_CONNECT_TIMEOUT_MS', remote ? 10000 : 2000),
+    statementTimeoutMillis: budget(env, 'DB_STATEMENT_TIMEOUT_MS', remote ? 15000 : 2000),
+  };
+}
+
+export function createDatabaseClient(connectionString: string, env: NodeJS.ProcessEnv = process.env): PrismaClient {
+  const { connectionTimeoutMillis, statementTimeoutMillis } = databaseBudgets(env);
   return new PrismaClient({ adapter: new PrismaPg({
     connectionString,
-    connectionTimeoutMillis: 2000,
-    statement_timeout: 2000,
+    connectionTimeoutMillis,
+    statement_timeout: statementTimeoutMillis,
     max: 5,
   }) });
 }

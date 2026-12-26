@@ -109,7 +109,16 @@ otherwise. Nothing falls back to a development value.
 | `ALLOWED_ORIGINS` | Required. Comma-separated bare `https://` origins, no path, no wildcard. Set this to the web app's own origin. |
 | `HOST` | Defaults to `0.0.0.0`, which is what a platform proxy needs. |
 | `PORT` | Defaults to `4000`. |
-| `DIRECT_URL` | Direct (non-pooled) connection. Prisma cannot run `migrate deploy` through a transaction pooler. |
+| `DB_STATEMENT_TIMEOUT_MS` | Per-statement cap. Defaults to 2000 locally and 15000 in production, since a managed database across a network can spend much of a 2s budget on the round trip. |
+| `DB_CONNECT_TIMEOUT_MS` | Connection cap. Defaults to 2000 locally, 10000 in production. |
+
+With a managed Postgres, take the **session pooler** connection string (port
+5432): it gives a dedicated connection per client, so prepared statements work
+and no `pgbouncer=true` flag or separate `DIRECT_URL` is needed. The transaction
+pooler (6543) is for serverless and is the wrong fit for a long-running server.
+Percent-encode any reserved characters in the password — an unescaped `@` parses
+into a valid-looking but wrong URL, which the configuration now rejects by name
+rather than leaving to a confusing connection error.
 
 In production the cookie is renamed and gains `Secure`, and HSTS is enabled.
 Development keeps its loopback origins, plain-HTTP cookie and `bp_dev_session`

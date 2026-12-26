@@ -27,6 +27,24 @@ export function assertLocalDatabase(url: string, database: 'bp_crm_dev' | 'bp_cr
   }
 }
 
+/// Validates a deliberately remote bootstrap target and returns its hostname.
+///
+/// assertLocalDatabase exists so nobody creates an administrator on a shared
+/// database by accident, which is the right default and wrong for a deployment
+/// that genuinely needs its first account. Opting out is explicit, keeps every
+/// other protection — an interactive terminal, a typed password, and the
+/// refusal to run when any account already exists — and returns the host so the
+/// caller can make the operator confirm which database they are about to touch.
+export function remoteBootstrapTarget(url: string): string {
+  const parsed = new URL(url);
+  if (!['postgres:', 'postgresql:'].includes(parsed.protocol) || !parsed.hostname ||
+      parsed.pathname.length < 2 ||
+      (parsed.searchParams.has('schema') && parsed.searchParams.get('schema') !== 'public')) {
+    throw new Error('This command requires a PostgreSQL database in the public schema.');
+  }
+  return parsed.hostname;
+}
+
 // Local bootstrap only: no HTTP route calls this service. Refuse if ANY account exists.
 export async function bootstrapInitialAdmin(client: PrismaClient, input: { email: string; displayName: string; password: string }) {
   const identity = parseInitialIdentity(input.email, input.displayName);

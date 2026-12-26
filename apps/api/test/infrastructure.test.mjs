@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { z } from 'zod';
 import { createApp } from '../dist/app.js';
-import { readEnvironment, readAllowedOrigins } from '../dist/config/environment.js';
+import { readEnvironment, readAllowedOrigins, readDatabaseUrl } from '../dist/config/environment.js';
+import { databaseBudgets } from '../dist/database/database.service.js';
 import { SchemaPipe } from '../dist/common/validation/schema.pipe.js';
 import { paginationSchema, paginationOffset, paginated, single } from '../dist/common/pagination/pagination.js';
 import { parseMoney, formatMoney } from '../dist/common/utils/money.js';
@@ -111,4 +112,38 @@ test('real HTTP request IDs, headers, CORS, sanitized 404 and OpenAPI', async ()
     const doc = await fetch(base+'/api/v1/docs-json'); assert.equal(doc.status,200);
     const body = await doc.json(); assert.ok(body.paths['/api/v1/health'].get);
   } finally { try { await app?.close(); } finally { if(original===undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL=original; } }
+});
+
+test('a mis-encoded database password is rejected instead of silently misparsed', () => {
+  const host = 'aws-1-ap-southeast-1.pooler.supabase.com:5432';
+  // An unescaped '@' ends the credentials early, so this parses to host "01"
+  // and database "20@aws-1-...". Every field is populated, so only the
+  // database-name check can catch it.
+  assert.throws(() => readDatabaseUrl({DATABASE_URL: `postgresql://postgres.ref:pass@01/20@${host}/postgres`}),
+    /percent-encode reserved characters/);
+  // A '/' with no '@' makes the URL unparseable outright, which the generic
+  // check already rejects. Asserted so both failure shapes stay covered.
+  assert.throws(() => readDatabaseUrl({DATABASE_URL: `postgresql://postgres.ref:a/b@${host}/postgres`}),
+    /Invalid DATABASE_URL configuration/);
+  // The same password, correctly encoded, is accepted.
+  const encoded = `postgresql://postgres.ref:pass%4001%2F20@${host}/postgres`;
+  assert.equal(readDatabaseUrl({DATABASE_URL: encoded}), encoded);
+  // Query parameters are not part of the database name and must stay allowed.
+  const local = 'postgresql://bp:secret@127.0.0.1:5432/bp_crm_dev?schema=public';
+  assert.equal(readDatabaseUrl({DATABASE_URL: local}), local);
+});
+
+test('database budgets relax for a remote database and stay strict on loopback', () => {
+  const local = databaseBudgets({});
+  assert.equal(local.statementTimeoutMillis, 2000);
+  assert.equal(local.connectionTimeoutMillis, 2000);
+  // A managed database across a network can spend most of a 2s budget on the
+  // round trip alone, so production starts higher.
+  const remote = databaseBudgets({NODE_ENV: 'production'});
+  assert.ok(remote.statementTimeoutMillis > local.statementTimeoutMillis);
+  assert.ok(remote.connectionTimeoutMillis > local.connectionTimeoutMillis);
+  assert.equal(databaseBudgets({DB_STATEMENT_TIMEOUT_MS: '7500'}).statementTimeoutMillis, 7500);
+  for (const bad of ['0', '-1', '99', '120001', 'soon', '1.5']) {
+    assert.throws(() => databaseBudgets({DB_STATEMENT_TIMEOUT_MS: bad}), /Invalid DB_STATEMENT_TIMEOUT_MS/);
+  }
 });

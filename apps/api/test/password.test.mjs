@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { assertNewPassword, hashPassword, verifyPassword } from '../dist/auth/password.js';
-import { parseInitialIdentity, assertLocalDatabase } from '../dist/auth/bootstrap.js';
+import { parseInitialIdentity, assertLocalDatabase, remoteBootstrapTarget } from '../dist/auth/bootstrap.js';
 
 test('new password policy and canonical account identity', () => {
   assert.throws(() => assertNewPassword('short'));
@@ -25,4 +25,21 @@ test('Argon2id uses unique salts, stores cost parameters, and rejects wrong pass
   assert.equal(await verifyPassword(first, password), true);
   assert.equal(await verifyPassword(first, 'wrong test passphrase'), false);
   assert.equal(await verifyPassword('not-a-hash', password), false);
+});
+
+test('remote bootstrap targets are validated without loosening the local default', () => {
+  const supabase = 'postgresql://postgres.ref:secret@aws-1-ap-southeast-1.pooler.supabase.com:5432/postgres';
+  // The default guard still refuses anything that is not the local database,
+  // so opting in has to be explicit rather than implied by the URL.
+  assert.throws(() => assertLocalDatabase(supabase, 'bp_crm_dev'), /requires the local bp_crm_dev database/);
+  // Opted in, the host comes back so the caller can have it typed to confirm.
+  assert.equal(remoteBootstrapTarget(supabase), 'aws-1-ap-southeast-1.pooler.supabase.com');
+  assert.equal(remoteBootstrapTarget('postgresql://u:p@db.example.com:5432/app?schema=public'), 'db.example.com');
+  for (const bad of [
+    'mysql://u:p@db.example.com:3306/app',
+    'postgresql://u:p@db.example.com:5432/app?schema=private',
+    'postgresql://u:p@db.example.com:5432/',
+  ]) {
+    assert.throws(() => remoteBootstrapTarget(bad), /requires a PostgreSQL database in the public schema/);
+  }
 });

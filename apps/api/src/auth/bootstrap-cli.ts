@@ -2,7 +2,7 @@ import { createInterface } from 'node:readline/promises';
 import { Writable } from 'node:stream';
 import { readDatabaseUrl } from '../config/environment.js';
 import { createDatabaseClient } from '../database/database.service.js';
-import { assertLocalDatabase, BootstrapClosedError, bootstrapInitialAdmin, parseInitialIdentity } from './bootstrap.js';
+import { assertLocalDatabase, BootstrapClosedError, bootstrapInitialAdmin, parseInitialIdentity, remoteBootstrapTarget } from './bootstrap.js';
 import { assertNewPassword } from './password.js';
 
 class SafeInputError extends Error {}
@@ -12,7 +12,9 @@ async function main(): Promise<void> {
   if (process.env.NODE_ENV === 'production') throw new Error('Production setup is not enabled.');
   const url = readDatabaseUrl();
   if (!url) throw new Error('DATABASE_URL is required.');
-  assertLocalDatabase(url, 'bp_crm_dev');
+  // Deliberate deployments opt in; everything else must be the local database.
+  const remote = process.env.BOOTSTRAP_ALLOW_REMOTE === '1';
+  const host = remote ? remoteBootstrapTarget(url) : (assertLocalDatabase(url, 'bp_crm_dev'), '127.0.0.1');
   const client = createDatabaseClient(url);
   let muted = false;
   const output = new Writable({ write(chunk, _encoding, callback) {
@@ -31,8 +33,15 @@ async function main(): Promise<void> {
     finally { muted = false; process.stdout.write('\n'); }
   }
   try {
+    if (remote) {
+      // Typing the host back is the only check that catches the real mistake:
+      // a correctly formed URL pointing at the wrong database.
+      console.log(`This will create the first account on a REMOTE database at ${host}.`);
+      const confirmed = await ask('Type the host to confirm: ');
+      if (confirmed.trim() !== host) throw new SafeInputError('Host did not match. No account was created.');
+    }
     if (await client.appUser.count() !== 0) throw new BootstrapClosedError();
-    console.log('Initial Super Admin setup (local only). Account setup is not available through HTTP.');
+    console.log('Initial Super Admin setup. Account setup is not available through HTTP.');
     const email = await ask('Email: ');
     const displayName = await ask('Display name: ');
     let identity: ReturnType<typeof parseInitialIdentity>;

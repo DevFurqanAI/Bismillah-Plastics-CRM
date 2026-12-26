@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "npm run build && node --env-file-if-exists=.env --enable-source-maps dist/main.js",
     "build": "tsc -p tsconfig.json",
+    "postinstall": "prisma generate",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "start": "node --env-file-if-exists=.env --enable-source-maps dist/main.js",
     "test": "npm run build && node --test test/health.test.mjs test/infrastructure.test.mjs test/password.test.mjs test/session.test.mjs test/access.test.mjs test/mfa.test.mjs test/recovery.test.mjs test/auth-security.test.mjs test/master.test.mjs test/sales.test.mjs test/erp.test.mjs test/openapi.test.mjs",
