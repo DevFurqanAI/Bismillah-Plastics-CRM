@@ -1,0 +1,6 @@
+# Copy to android/key.properties and fill in. Never commit the real file.
+# storeFile is relative to the android/app directory, or an absolute path.
+storePassword=
+keyPassword=
+keyAlias=upload
+storeFile=

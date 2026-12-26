@@ -1,7 +1,37 @@
+import java.io.FileInputStream
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+// Release signing material, deliberately outside the repository.
+// Create android/key.properties from key.properties.example; see the README.
+val keystorePropertiesFile = rootProject.file("key.properties")
+val hasReleaseKey = keystorePropertiesFile.exists()
+val keystoreProperties = Properties().apply {
+    if (hasReleaseKey) FileInputStream(keystorePropertiesFile).use { load(it) }
+}
+if (!hasReleaseKey) {
+    // Fail the build rather than emit an unsigned artifact. Without this the
+    // output is still called app-release.apk, is a plausible 45 MB, and simply
+    // will not install, with nothing anywhere explaining why. Flutter filters
+    // Gradle warnings out of its own output, so a warning is not enough.
+    gradle.taskGraph.whenReady {
+        val releasing = allTasks.any { task ->
+            task.name.startsWith("assemble") || task.name.startsWith("bundle") ||
+                task.name.startsWith("package") || task.name.startsWith("install")
+        } && allTasks.any { it.name.contains("Release") }
+        if (releasing) {
+            throw GradleException(
+                "Release signing is not configured: android/key.properties is missing. " +
+                "Copy android/key.properties.example, generate a keystore with keytool, " +
+                "and see apps/mobile/README.md. Refusing to produce an unsigned release."
+            )
+        }
+    }
 }
 
 android {
@@ -28,11 +58,26 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (hasReleaseKey) {
+            create("release") {
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyPassword = keystoreProperties.getProperty("keyPassword")
+                storeFile = keystoreProperties.getProperty("storeFile")?.let { file(it) }
+                storePassword = keystoreProperties.getProperty("storePassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            // No key, no signature: the release build is left unsigned rather
+            // than falling back to the debug key, which the Flutter template
+            // does. A debug-signed APK installs perfectly well when sideloaded,
+            // and the debug key ships with every Android SDK, so anyone could
+            // forge an update for it. Unsigned fails closed instead — the APK
+            // simply will not install — which is the safer of the two.
+            signingConfig = if (hasReleaseKey) signingConfigs.getByName("release") else null
         }
     }
 }

@@ -1,17 +1,145 @@
 # Bismillah Plastics CRM
 
-**0.8.1-dev.1** is a development build of the simplified factory ERP for local evaluation. It runs on React, Vite, NestJS, Prisma and PostgreSQL. Use Node.js 24, npm 11 with the minimum version declared in `package.json`, and PostgreSQL 18 on Windows.
+A simplified factory ERP for a plastic manufacturer: products, customers and
+suppliers, sales invoicing and receipts, purchase bills, production, stock,
+expenses, account transfers, ledgers and reporting. It runs as one backend
+serving two clients — a React web workspace and a Flutter Android app.
 
-- [Mobile API integration guide (Flutter)](docs/mobile-integration-v0.8.2.md)
-- [API v1 contract](openapi-v1.json) — regenerate with `npm run openapi:export`
-- [Backend audit and mobile-readiness findings](docs/audit-v0.8.2.md)
-- [Windows 0.8.1 update and validation](docs/install-v0.8.1-uiux.md)
-- [Comparative UI review](docs/uiux-review-v0.8.1.md)
-- [UI update verification](docs/verification-v0.8.1.md)
-- [Original Windows installation and database setup](docs/install-v0.8.md)
-- [Posting rules, costing and current scope](docs/operations-v0.8.md)
-- [Verification report](docs/verification-v0.8.md)
-- [Manual acceptance checklist](docs/acceptance-v0.8.md)
-- [Changelog](CHANGELOG.md)
+**Version 0.8.1-dev.1 — a development build.** It is not hardened for
+unattended production use; see [Deployment](#deployment) for what the production
+path does and does not cover.
 
-The earlier architecture and release notes in `docs/` describe historical stages. Use the v0.8 documents for the current workflows and configuration.
+## Contents
+
+| Path | What it is |
+| --- | --- |
+| `apps/api` | NestJS 12 + Prisma 7 + PostgreSQL 18. Owns all business rules. |
+| `apps/web` | React 19 + Vite workspace, served same-origin with the API. |
+| `apps/mobile` | Flutter Android client. See [its README](apps/mobile/README.md). |
+| `openapi-v1.json` | The frozen API v1 contract. Regenerate with `npm run openapi:export`. |
+
+The API is the only thing that writes to the database. Both clients talk to it
+over the same HTTP contract, and three test suites assert they stay in step with
+`openapi-v1.json` rather than drifting from it.
+
+## Requirements
+
+- Node.js `>=24.11.0 <25` and npm `>=11.21.3 <12`
+- PostgreSQL 18
+- Flutter with Dart `^3.13.7`, and Android Studio, for the mobile client
+
+## Getting started
+
+```bash
+npm install
+cp apps/api/.env.example apps/api/.env   # then fill in DATABASE_URL
+npm run auth:mfa:key                     # writes the MFA key into .env
+npm run db:deploy                        # apply migrations
+npm run auth:bootstrap                   # create the first owner account
+```
+
+Then run the two halves in separate terminals:
+
+```bash
+npm run dev:api    # http://127.0.0.1:4000
+npm run dev:web    # http://127.0.0.1:5173
+```
+
+Sign-in requires a password and a TOTP code; MFA is mandatory and cannot be
+skipped. `auth:bootstrap` prints the enrolment details once.
+
+## Checks
+
+```bash
+npm run check        # typecheck + build + tests for api and web
+npm test             # 38 api + 23 web tests
+npm run db:status    # migration state
+```
+
+For the mobile client, `flutter analyze` and `flutter test` (45 tests) from
+`apps/mobile`.
+
+Database-backed suites run against a dedicated test database and never touch
+real business data: `npm run auth:test:deploy` then `npm run auth:test:db`.
+
+## Conventions worth knowing before changing code
+
+- **Money is exact.** Decimal strings end to end, never floating point. The web
+  formats with `formatPkr`; the mobile client mirrors it in `Money`.
+- **Business dates are Asia/Karachi** (UTC+5, no DST) and are plain `YYYY-MM-DD`
+  strings, not timestamps.
+- **Writes are idempotent.** Every money- or stock-moving write carries a
+  client-generated `requestId`; replaying one returns the original result
+  instead of posting twice.
+- **Corrections are paired reversals**, not edits. Cancelling an invoice creates
+  a linked reversing invoice; the original is never mutated.
+- **Query schemas are strict.** An unknown query parameter is a 400, so both
+  clients send parameters from allowlists pinned to the published contract.
+- **Migrations are append-only.** Never edit an applied migration.
+
+## Deployment
+
+The web app and the API must stay **same-origin in the browser**. The session
+cookie is `SameSite=Strict` and the web client sends `credentials: 'same-origin'`,
+so hosting the two on different domains would stop the browser sending the
+cookie at all — login would appear to succeed and every later request would
+return 401. The fix is a platform rewrite, not a weaker cookie:
+`apps/web/vercel.json` proxies `/api/*` to the API host, so the browser only
+ever talks to one origin and the CSRF defence stays intact.
+
+```
+browser ──► your-app.vercel.app ──┬─► static web build (dist/)
+                                  └─► /api/* rewritten to the API host
+                                            └─► PostgreSQL
+phone  ──────────────────────────────► same https origin, bearer token
+```
+
+The API is a long-running NestJS server and cannot run as serverless functions:
+every money-moving write serialises behind `pg_advisory_xact_lock`. Host it
+somewhere that runs `npm start -w @bp/api` as a process.
+
+### API environment
+
+`NODE_ENV=production` requires all of the following and refuses to start
+otherwise. Nothing falls back to a development value.
+
+| Variable | Notes |
+| --- | --- |
+| `DATABASE_URL` | Required. Pooled connection for the running server. |
+| `ALLOWED_ORIGINS` | Required. Comma-separated bare `https://` origins, no path, no wildcard. Set this to the web app's own origin. |
+| `HOST` | Defaults to `0.0.0.0`, which is what a platform proxy needs. |
+| `PORT` | Defaults to `4000`. |
+| `DIRECT_URL` | Direct (non-pooled) connection. Prisma cannot run `migrate deploy` through a transaction pooler. |
+
+In production the cookie is renamed and gains `Secure`, and HSTS is enabled.
+Development keeps its loopback origins, plain-HTTP cookie and `bp_dev_session`
+name unchanged.
+
+### Order
+
+1. Provision the database, then `npm run db:deploy` against the direct URL.
+2. Generate the MFA key with `npm run auth:mfa:key`, then `npm run auth:bootstrap`
+   to create the first owner account. Neither value belongs in version control.
+3. Deploy the API with the variables above and confirm `GET /api/v1/health`.
+4. Set the rewrite destination in `apps/web/vercel.json`, deploy the web app,
+   and set `ALLOWED_ORIGINS` to the resulting origin.
+5. Sign in over HTTPS and confirm the response carries `Secure` on the cookie.
+6. Build the mobile release against the same origin — see the
+   [mobile README](apps/mobile/README.md#release-builds).
+
+### Not in this release
+
+- No offline support and no write queue. Both clients require connectivity.
+- No push notifications or server-sent events; the clients poll, so data is
+  fresh when a screen loads or is refreshed, not live.
+- No server-side PDF, CSV or Excel rendering. Exports are built client-side.
+- `erp.read` / `erp.write` is a single coarse permission scope.
+- All money- and stock-moving writes serialise behind one advisory lock.
+  Correct under concurrency, but it caps write throughput.
+
+## Secrets
+
+Database passwords, the MFA key and Android signing keys never belong in source,
+bundles, logs, tests or version control. `.env` and `*.jks` / `*.keystore` /
+`key.properties` are ignored; keep them that way, and generate separate values
+per environment rather than reusing development ones.

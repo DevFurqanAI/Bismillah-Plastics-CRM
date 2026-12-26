@@ -7,6 +7,7 @@ import { AppModule } from './app.module.js';
 import { readEnvironment } from './config/environment.js';
 import { requestContext } from './common/http/request-context.js';
 import { ApiExceptionFilter } from './common/http/exception.filter.js';
+import { COOKIE_NAME } from './auth/session.js';
 
 // OpenAPI 3.1 so the Zod-derived request schemas (JSON Schema draft 2020-12) stay valid
 // as published, without a lossy downgrade for client generators.
@@ -17,7 +18,7 @@ export function buildOpenApiDocument(app: Parameters<typeof SwaggerModule.create
     .setOpenAPIVersion('3.1.0')
     .addServer('http://127.0.0.1:4000', 'Local development (web browser on the same machine)')
     .addServer('http://10.0.2.2:4000', 'Android emulator loopback to the development host')
-    .addCookieAuth('bp_dev_session', { type: 'apiKey', in: 'cookie' }, 'session')
+    .addCookieAuth(COOKIE_NAME, { type: 'apiKey', in: 'cookie' }, 'session')
     .addBearerAuth({ type: 'http', scheme: 'bearer',
       description: 'Native clients: send the token from /auth/mfa/verify as "Authorization: Bearer <token>", and X-BP-Client: native on every request.' }, 'bearer')
     .setDescription([
@@ -41,8 +42,13 @@ export async function createApp() {
   const app = await NestFactory.create(AppModule, { abortOnError: false, logger: new ConsoleLogger({ json: true }) });
   try {
     app.use(requestContext);
-    // Local HTTP only. Keep CSP enabled, but do not force HTTPS on loopback.
-    app.use(helmet({ strictTransportSecurity: false, contentSecurityPolicy: { directives: { upgradeInsecureRequests: null } } }));
+    // Loopback development is plain HTTP, so HSTS and upgrade-insecure-requests
+    // are disabled there: both would instruct the browser to retry over a TLS
+    // port nothing is listening on. Production is served over TLS and gets them.
+    const tls = config.mode === 'production';
+    app.use(helmet(tls
+      ? { strictTransportSecurity: { maxAge: 31_536_000, includeSubDomains: true } }
+      : { strictTransportSecurity: false, contentSecurityPolicy: { directives: { upgradeInsecureRequests: null } } }));
     app.enableCors({ origin: [...config.allowedOrigins], credentials: true,
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'], allowedHeaders: ['Content-Type', 'Authorization', 'X-BP-Request'], exposedHeaders: ['X-Request-Id'] });
     app.setGlobalPrefix('api/v1');

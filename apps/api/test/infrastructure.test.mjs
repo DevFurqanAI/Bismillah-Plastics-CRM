@@ -2,17 +2,57 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { z } from 'zod';
 import { createApp } from '../dist/app.js';
-import { readEnvironment } from '../dist/config/environment.js';
+import { readEnvironment, readAllowedOrigins } from '../dist/config/environment.js';
 import { SchemaPipe } from '../dist/common/validation/schema.pipe.js';
 import { paginationSchema, paginationOffset, paginated, single } from '../dist/common/pagination/pagination.js';
 import { parseMoney, formatMoney } from '../dist/common/utils/money.js';
 import { parseBusinessDate, businessDateAt } from '../dist/common/utils/business-date.js';
 import { databaseError } from '../dist/common/http/api-error.js';
 
-test('environment rejects invalid URL and production mode without reflecting secrets', () => {
-  assert.equal(readEnvironment({}).port, 4000);
+test('environment rejects invalid URL without reflecting secrets, and keeps loopback defaults', () => {
+  const local = readEnvironment({});
+  assert.equal(local.port, 4000);
+  assert.equal(local.host, '127.0.0.1');
+  assert.equal(local.secureCookie, false);
+  assert.equal(local.cookieName, 'bp_dev_session');
+  assert.deepEqual([...local.allowedOrigins], ['http://127.0.0.1:5173', 'http://127.0.0.1:4173']);
   assert.throws(() => readEnvironment({ DATABASE_URL: 'secret-invalid-url' }), { message: 'Invalid DATABASE_URL configuration' });
-  assert.throws(() => readEnvironment({ NODE_ENV: 'production' }), /not enabled/);
+  assert.throws(() => readEnvironment({ NODE_ENV: 'staging' }), { message: 'Invalid NODE_ENV' });
+});
+
+test('production refuses to start on incomplete or unsafe configuration', () => {
+  const db = 'postgresql://user:pass@db.example.com:5432/app?schema=public';
+  const base = { NODE_ENV: 'production', DATABASE_URL: db, ALLOWED_ORIGINS: 'https://app.example.com' };
+  // Every production value is explicit: nothing may fall back to a loopback
+  // default, because silently trusting 127.0.0.1 in production is the bug this
+  // configuration exists to prevent.
+  assert.throws(() => readEnvironment({ NODE_ENV: 'production', ALLOWED_ORIGINS: 'https://app.example.com' }),
+    { message: 'DATABASE_URL is required in production' });
+  assert.throws(() => readEnvironment({ NODE_ENV: 'production', DATABASE_URL: db }),
+    { message: 'ALLOWED_ORIGINS is required in production' });
+  assert.throws(() => readEnvironment({ ...base, PORT: '70000' }), { message: 'Invalid PORT configuration' });
+  assert.throws(() => readEnvironment({ ...base, PORT: 'eighty' }), { message: 'Invalid PORT configuration' });
+
+  const production = readEnvironment(base);
+  assert.equal(production.mode, 'production');
+  assert.equal(production.host, '0.0.0.0');
+  assert.equal(production.port, 4000);
+  // A session cookie without Secure, served over the internet, is a credential
+  // anyone on the path can read.
+  assert.equal(production.secureCookie, true);
+  assert.notEqual(production.cookieName, 'bp_dev_session');
+  assert.deepEqual([...production.allowedOrigins], ['https://app.example.com']);
+  assert.equal(readEnvironment({ ...base, HOST: '127.0.0.1', PORT: '8080' }).port, 8080);
+});
+
+test('allowed origins reject wildcards, plaintext and anything that is not a bare origin', () => {
+  assert.deepEqual([...readAllowedOrigins('https://a.example.com, https://b.example.com')],
+    ['https://a.example.com', 'https://b.example.com']);
+  // A trailing path can never equal an Origin header, so it would lock the
+  // client out rather than admit it: reject it instead of accepting it quietly.
+  for (const value of ['*', 'https://app.example.com/app', 'http://app.example.com', 'app.example.com', '', '   ', 'https://app.example.com?x=1']) {
+    assert.throws(() => readAllowedOrigins(value), /ALLOWED_ORIGINS|Invalid ALLOWED_ORIGINS/);
+  }
 });
 test('strict schema rejects extra fields, wrong types and blank values', () => {
   const pipe = new SchemaPipe(z.strictObject({ name: z.string().trim().min(1) }));
