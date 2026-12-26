@@ -24,7 +24,10 @@ over the same HTTP contract, and three test suites assert they stay in step with
 
 ## Requirements
 
-- Node.js `>=24.11.0 <25` and npm `>=11.21.3 <12`
+- Node.js `>=24.11.0 <25` and npm `>=11.12.0 <12`. `.npmrc` sets `engine-strict`,
+  so an install fails outright on a different major. The deploy hosts are pinned
+  to match: `.node-version` for the API, `engines.node` in `apps/web/package.json`
+  for the web build.
 - PostgreSQL 18
 - Flutter with Dart `^3.13.7`, and Android Studio, for the mobile client
 
@@ -52,7 +55,7 @@ skipped. `auth:bootstrap` prints the enrolment details once.
 
 ```bash
 npm run check        # typecheck + build + tests for api and web
-npm test             # 38 api + 23 web tests
+npm test             # 41 api + 23 web tests
 npm run db:status    # migration state
 ```
 
@@ -60,7 +63,9 @@ For the mobile client, `flutter analyze` and `flutter test` (45 tests) from
 `apps/mobile`.
 
 Database-backed suites run against a dedicated test database and never touch
-real business data: `npm run auth:test:deploy` then `npm run auth:test:db`.
+real business data: `npm run auth:test:deploy` then `npm run auth:test:db`. They
+assert the local test database by name and refuse to run anywhere else, which is
+also why the account bootstrap needs an explicit opt-in to reach a remote one.
 
 ## Conventions worth knowing before changing code
 
@@ -76,6 +81,11 @@ real business data: `npm run auth:test:deploy` then `npm run auth:test:db`.
 - **Query schemas are strict.** An unknown query parameter is a 400, so both
   clients send parameters from allowlists pinned to the published contract.
 - **Migrations are append-only.** Never edit an applied migration.
+- **Accounts are administered, not self-served.** The first account is created
+  by `npm run auth:bootstrap`; further accounts come from Administration. A
+  Super Admin can set a temporary password or clear a lost authenticator for
+  someone else, never for themselves — your own credentials change through
+  Account security, which requires a current authenticator code.
 
 ## Deployment
 
@@ -127,8 +137,12 @@ name unchanged.
 ### Order
 
 1. Provision the database, then `npm run db:deploy` against the direct URL.
-2. Generate the MFA key with `npm run auth:mfa:key`, then `npm run auth:bootstrap`
-   to create the first owner account. Neither value belongs in version control.
+2. Generate the MFA key with `npm run auth:mfa:key`, then create the first
+   account. Bootstrap refuses a non-local database unless you opt in, and asks
+   you to type the host back to confirm:
+   `BOOTSTRAP_ALLOW_REMOTE=1 npm run auth:bootstrap`.
+   Set `MFA_ENCRYPTION_KEY` on the host too, and never change it afterwards:
+   it decrypts the stored authenticator secrets.
 3. Deploy the API with the variables above and confirm `GET /api/v1/health`.
 4. Set the rewrite destination in `apps/web/vercel.json`, deploy the web app,
    and set `ALLOWED_ORIGINS` to the resulting origin.

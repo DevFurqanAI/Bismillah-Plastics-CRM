@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The emblem has a white interior, so a white plate keeps the icon
+         reading the same as the logo on the web workspace. -->
+    <color name="ic_launcher_background">#FFFFFF</color>
+</resources>

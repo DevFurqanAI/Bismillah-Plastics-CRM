@@ -77,6 +77,14 @@ Three rules carried over from the API, worth preserving:
 
 Two things differ from a debug run.
 
+**The branding is platform resources, not Flutter assets.** The launcher icon,
+adaptive icon and splash live in `android/app/src/main/res`, generated from
+`assets/brand/emblem.png`. Android never reads Flutter assets for these, so
+changing the emblem alone does not change the icon — the `res/` files have to be
+regenerated, trimming on a visible-alpha threshold because the source PNG
+carries a faint halo out to its edge that would otherwise be centred instead of
+the logo.
+
 **Cleartext is blocked.** The release manifest has no network security config,
 so the app can only reach an API over HTTPS. Point it at a deployed origin:
 
@@ -140,6 +148,8 @@ The Play Store is not required. For a small, known set of users:
 - No offline mode or write queue; connectivity is required.
 - No push notifications. Screens fetch on load and on pull-to-refresh, so data
   is fresh rather than live.
+- A sleeping free-tier API takes longer to wake than the 10s connect timeout
+  here, so the first request after an idle spell reads as a connection failure.
 - The invoice list has no customer or date filters yet, unlike the web list.
 - Search runs on submit rather than per keystroke, deliberately, to avoid a
   request per character on mobile data.

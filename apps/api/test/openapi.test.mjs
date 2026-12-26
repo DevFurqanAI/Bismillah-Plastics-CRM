@@ -8,7 +8,12 @@ import { buildOpenApiDocument } from '../dist/app.js';
 
 const write = method => ['post', 'put', 'patch'].includes(method);
 // Operations that intentionally take no request body.
-const bodyless = new Set(['post /api/v1/auth/logout', 'post /api/v1/auth/session/renew']);
+const bodyless = new Set([
+  'post /api/v1/auth/logout',
+  'post /api/v1/auth/session/renew',
+  // Clearing an authenticator needs no input beyond the account in the path.
+  'post /api/v1/erp/users/{id}/authenticator/reset',
+]);
 // The liveness probe is unauthenticated and returns no business error envelope.
 const probes = new Set(['get /api/v1/health']);
 

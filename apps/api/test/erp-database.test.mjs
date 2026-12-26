@@ -7,7 +7,7 @@ import { createApp } from '../dist/app.js';
 import { createDatabaseClient } from '../dist/database/database.service.js';
 import { assertLocalDatabase } from '../dist/auth/bootstrap.js';
 import { totpAt } from '../dist/auth/mfa-crypto.js';
-import { hashPassword } from '../dist/auth/password.js';
+import { hashPassword, verifyPassword } from '../dist/auth/password.js';
 import { businessDateAt } from '../dist/common/utils/business-date.js';
 import { completeMfa, installTestKey } from './mfa-helper.mjs';
 
@@ -175,10 +175,70 @@ test('ERP posting integrates drafts, exact totals, stock, ledgers, accounts, rep
     await balance(account(cash.id),88);
     await balance(account(bank.id),62);
 
+    // --- administrative account recovery -------------------------------
+    const temporary = randomUUID() + 'Aa1';
+    // Refused on your own account: self-service goes through Account
+    // security, which also demands a current authenticator code.
+    await call('/erp/users/'+admin.id+'/password',{method:'POST',cookie:adminCookie,input:{password:temporary},status:409});
+    await call('/erp/users/'+admin.id+'/authenticator/reset',{method:'POST',cookie:adminCookie,status:409});
+    // Policy still applies to a reset, not only to creation.
+    await call('/erp/users/'+owner.id+'/password',{method:'POST',cookie:adminCookie,input:{password:'short'},status:400});
+    // An OWNER must not be able to reset anyone, including themselves.
+    await call('/erp/users/'+admin.id+'/password',{method:'POST',cookie:ownerCookie,input:{password:temporary},status:403});
+
+    const beforeReset = (await db.appUser.findUnique({where:{id:owner.id}})).passwordHash;
+    await call('/erp/users/'+owner.id+'/password',{method:'POST',cookie:adminCookie,input:{password:temporary},status:200});
+    const afterReset = await db.appUser.findUnique({where:{id:owner.id}});
+    assert.notEqual(afterReset.passwordHash, beforeReset, 'the stored hash must change');
+    assert.notEqual(afterReset.passwordHash, temporary, 'the password must never be stored in the clear');
+    assert.ok(await verifyPassword(afterReset.passwordHash, temporary), 'the new password must work');
+    assert.equal(await db.authSession.count({where:{userId:owner.id}}), 0, 'a reset must revoke that user’s sessions');
+
+    // Clearing the authenticator discards the recovery codes issued against
+    // the secret being replaced, otherwise they would still grant entry.
+    await db.recoveryCode.create({data:{userId:owner.id, codeHash:'0'.repeat(64)}});
+    await call('/erp/users/'+owner.id+'/authenticator/reset',{method:'POST',cookie:adminCookie,status:200});
+    const cleared = await db.appUser.findUnique({where:{id:owner.id}});
+    assert.equal(cleared.mfaSecret, null, 'the authenticator secret must be cleared');
+    assert.equal(await db.recoveryCode.count({where:{userId:owner.id}}), 0, 'old recovery codes must not survive');
+
     await call('/erp/users/'+owner.id,{method:'PATCH',cookie:adminCookie,input:{role:'OWNER',isActive:false}});
     await call('/erp/registers/accounts',{status:401});
+    // A subject that is not a uuid must not take the page down. subjectId is
+    // VarChar(40) but every table it points at keys on uuid, and Postgres
+    // raises invalid input syntax rather than returning nothing, so an
+    // unmatched value has to be filtered out before the lookup.
+    await db.businessAudit.create({data:{actorId:admin.id, subjectId:'not-a-uuid', action:'USER_CREATE'}});
+    await db.businessAudit.create({data:{actorId:admin.id, subjectId:'1', action:'BUSINESS_SETTINGS_UPDATE'}});
+
     const history=await call('/erp/audit',{cookie:adminCookie});
-    assert.ok(history.data.some(row=>row.action==='USER_ACCESS_UPDATE'));
+    const malformed=history.data.find(row=>row.subjectId==='not-a-uuid');
+    assert.ok(malformed, 'the page must still render');
+    assert.equal(malformed.subjectName, null, 'an unresolvable subject is null, not an error');
+    assert.equal(history.data.find(row=>row.action==='BUSINESS_SETTINGS_UPDATE').subjectName,'Business settings');
+    for (const action of ['USER_PASSWORD_RESET','USER_MFA_RESET']) {
+      const entry = history.data.find(row=>row.action===action);
+      assert.ok(entry, action+' must be audited');
+      assert.equal(entry.subjectName, owner.displayName, action+' must name its subject');
+    }
+    const access=history.data.find(row=>row.action==='USER_ACCESS_UPDATE');
+    assert.ok(access);
+    // The log has to name people and records, not identifiers. subjectId is a
+    // bare string shared by five kinds of record, so resolution is driven by
+    // the action: a mapping that silently loses an action would show
+    // "No longer exists" against a record that is perfectly present.
+    assert.equal(access.subjectName, owner.displayName, 'USER_ACCESS_UPDATE subject should resolve to the user');
+    assert.ok(access.actorName, 'the acting administrator should be named');
+    assert.notEqual(access.actorName, access.actorId);
+    const employeeEntry=history.data.find(row=>row.action==='EMPLOYEE_CREATE');
+    if(employeeEntry) assert.ok(employeeEntry.subjectName, 'EMPLOYEE_CREATE subject should resolve to the employee');
+    const settingsEntry=history.data.find(row=>row.action==='BUSINESS_SETTINGS_UPDATE');
+    if(settingsEntry) assert.equal(settingsEntry.subjectName,'Business settings');
+    // Every action the server writes must be in the mapping.
+    for(const row of history.data) {
+      assert.ok(row.subjectName!==undefined,'subjectName must always be present, even when null');
+      assert.ok(row.actorName!==undefined,'actorName must always be present, even when null');
+    }
     const nextPassword = randomUUID();
     const rotate = (code,accountPassword=password) => fetch(base+'/auth/password/change',{
       method:'POST',headers:{...headers,Cookie:adminCookie},body:JSON.stringify({password:accountPassword,nextPassword,code}),

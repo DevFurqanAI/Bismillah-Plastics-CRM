@@ -6,7 +6,7 @@ export type Price = {customerId: string; productId: string; rate: string; revisi
   product: {id: string; name: string; isActive: boolean}};
 export type Stock = {id: string; name: string; isActive: boolean; lowStockThreshold: number|null; stock: null|{quantity: number}};
 export type Movement = {id: string; productId: string; date: string; kind: string; quantity: number; cansPerBundle: number|null;
-  notes: string; invoiceId: string|null; transactionId: string|null; actorId: string; createdAt: string};
+  notes: string; invoiceId: string|null; transactionId: string|null; actorId: string; actorName: string|null; createdAt: string};
 export type Invoice = {id: string; number: number; customerId: string; customerName: string; date: string; total: string;
   subtotal: string|null; discount: string; charges: string; received: string; notes: string;
   state: 'DRAFT'|'POSTED'|'CANCELLED'; cancelledOn: string|null; cancellationReason: string|null;

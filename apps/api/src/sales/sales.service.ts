@@ -66,7 +66,18 @@ export class SalesService {
   ],{isolationLevel:'RepeatableRead'});
   return paginated(rows,q,total);
  }
- async movements(productId:string,q:Pagination){const db=this.db(),where={productId};const [rows,total]=await db.$transaction([db.stockMovement.findMany({where,orderBy:[{date:'desc'},{createdAt:'desc'},{id:'desc'}],...paginationOffset(q)}),db.stockMovement.count({where})],{isolationLevel:'RepeatableRead'});return paginated(rows,q,total);}
+ /// Stock history with the recording user resolved to a name.
+ ///
+ /// actorId is an app_users id with no relation declared on the movement, so
+ /// the names are looked up for the page being shown. A null name means the
+ /// account was removed; the clients say so rather than printing a bare id.
+ async movements(productId:string,q:Pagination){
+  const db=this.db(),where={productId};
+  const [rows,total]=await db.$transaction([db.stockMovement.findMany({where,orderBy:[{date:'desc'},{createdAt:'desc'},{id:'desc'}],...paginationOffset(q)}),db.stockMovement.count({where})],{isolationLevel:'RepeatableRead'});
+  const actors=await db.appUser.findMany({where:{id:{in:[...new Set(rows.map(row=>row.actorId))]}},select:{id:true,displayName:true}});
+  const names=new Map(actors.map(row=>[row.id,row.displayName]));
+  return paginated(rows.map(row=>({...row,actorName:names.get(row.actorId)??null})),q,total);
+ }
 
  opening(input: StockInput, actorId: string) {
   return post(this.db(), 'STOCK_OPENING', actorId, input, async tx =>

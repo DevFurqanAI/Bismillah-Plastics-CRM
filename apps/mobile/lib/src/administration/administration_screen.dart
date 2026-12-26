@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -40,6 +42,8 @@ class AuditEntry {
     required this.action,
     required this.subjectId,
     required this.createdAt,
+    required this.actorName,
+    required this.subjectName,
   });
 
   final String id;
@@ -47,11 +51,18 @@ class AuditEntry {
   final String subjectId;
   final String createdAt;
 
+  /// Resolved by the server for the page being shown. Null means the record
+  /// the entry refers to no longer exists.
+  final String? actorName;
+  final String? subjectName;
+
   factory AuditEntry.fromJson(Map<String, dynamic> json) => AuditEntry(
     id: json['id'] as String? ?? '',
     action: json['action'] as String? ?? '',
     subjectId: json['subjectId'] as String? ?? '',
     createdAt: json['createdAt'] as String? ?? '',
+    actorName: json['actorName'] as String?,
+    subjectName: json['subjectName'] as String?,
   );
 }
 
@@ -241,16 +252,118 @@ class _UserMenu extends ConsumerWidget {
                 : 'Change to ${roleLabel('SUPER_ADMIN')}',
           ),
         ),
+        const PopupMenuDivider(),
+        const PopupMenuItem(
+          value: 'password',
+          child: Text('Set temporary password'),
+        ),
+        const PopupMenuItem(
+          value: 'authenticator',
+          child: Text('Reset authenticator'),
+        ),
       ],
-      onSelected: (choice) => _update(
-        context,
-        ref,
-        role: choice == 'role'
-            ? (user.isSuperAdmin ? 'OWNER' : 'SUPER_ADMIN')
-            : user.role,
-        isActive: choice == 'status' ? !user.isActive : user.isActive,
+      // onSelected is a void callback, so these futures are deliberately
+      // unawaited: each reports its own outcome through a snackbar.
+      onSelected: (choice) {
+        if (choice == 'password') {
+          unawaited(_resetPassword(context, ref));
+        } else if (choice == 'authenticator') {
+          unawaited(_resetAuthenticator(context, ref));
+        } else {
+          unawaited(
+            _update(
+              context,
+              ref,
+              role: choice == 'role'
+                  ? (user.isSuperAdmin ? 'OWNER' : 'SUPER_ADMIN')
+                  : user.role,
+              isActive: choice == 'status' ? !user.isActive : user.isActive,
+            ),
+          );
+        }
+      },
+    );
+  }
+
+  /// Sets a temporary password the user changes themselves afterwards.
+  ///
+  /// The server refuses this on your own account, so the failure path is a
+  /// clear message rather than something to guard against here.
+  Future<void> _resetPassword(BuildContext context, WidgetRef ref) async {
+    final controller = TextEditingController();
+    final entered = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Temporary password for ${user.displayName}'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          obscureText: true,
+          decoration: const InputDecoration(
+            labelText: 'New password',
+            helperText: '15 to 128 characters. Signs them out everywhere.',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, controller.text),
+            child: const Text('Set password'),
+          ),
+        ],
       ),
     );
+    controller.dispose();
+    if (entered == null || entered.isEmpty) return;
+    try {
+      await ref
+          .read(apiClientProvider)
+          .post('/erp/users/${user.id}/password', body: {'password': entered});
+      ref.invalidate(auditProvider);
+      if (context.mounted) showSuccess(context, 'Temporary password set.');
+    } on ApiException catch (failure) {
+      if (context.mounted) showApiError(context, failure);
+    }
+  }
+
+  Future<void> _resetAuthenticator(BuildContext context, WidgetRef ref) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Reset the authenticator for ${user.displayName}?'),
+        content: const Text(
+          'They will enrol a new authenticator at their next sign-in, and '
+          'their recovery codes will stop working because those belong to '
+          'the enrolment being replaced. Do this only when they have lost '
+          'access to both.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Reset'),
+          ),
+        ],
+      ),
+    );
+    if (!(confirmed ?? false)) return;
+    try {
+      await ref
+          .read(apiClientProvider)
+          .post('/erp/users/${user.id}/authenticator/reset');
+      ref.invalidate(adminUsersProvider);
+      ref.invalidate(auditProvider);
+      if (context.mounted) showSuccess(context, 'Authenticator cleared.');
+    } on ApiException catch (failure) {
+      if (context.mounted) showApiError(context, failure);
+    }
   }
 }
 
@@ -278,9 +391,16 @@ class _AuditTab extends ConsumerWidget {
             final entry = value.data[index];
             return ListTile(
               dense: true,
+              isThreeLine: true,
               leading: const Icon(Icons.history, size: 20),
               title: Text(_label(entry.action)),
-              subtitle: Text(_timestamp(entry.createdAt)),
+              // An audit trail of identifiers is not one anyone can read, so
+              // name the record and the person who changed it.
+              subtitle: Text(
+                '${entry.subjectName ?? 'Record no longer exists'}\n'
+                'By ${entry.actorName ?? 'a removed account'} · '
+                '${_timestamp(entry.createdAt)}',
+              ),
             );
           },
         ),

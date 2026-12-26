@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
 import { CurrentIdentity, RequireAccess, type Identity } from '../auth/access.decorators.js';
@@ -6,7 +6,7 @@ import { SchemaPipe } from '../common/validation/schema.pipe.js';
 import { paginationSchema, type Pagination } from '../common/pagination/pagination.js';
 import { ApiCreatedRecord, ApiPage, ApiRecord, ApiStandardErrors, ApiZodBody, ApiZodQuery } from '../common/http/openapi.js';
 import { id, accountSchema, accountUpdate, employeeSchema, employeeUpdate, categorySchema, categoryUpdate, masterQuery, type MasterQuery } from './erp.schemas.js';
-import { RegistersService, newUserSchema, settingsSchema, userStatusSchema, type Register } from './registers.service.js';
+import { RegistersService, newUserSchema, resetPasswordSchema, settingsSchema, userStatusSchema, type Register } from './registers.service.js';
 
 const registers = z.enum(['accounts','employees','expense-categories']);
 
@@ -100,6 +100,19 @@ export class RegistersController {
   @ApiCreatedRecord('The created account, without secrets.')
   createUser(@Body(new SchemaPipe(newUserSchema)) input: z.output<typeof newUserSchema>, @CurrentIdentity() user: Identity) {
     return this.service.createUser(input, user.data.id);
+  }
+  @Post('users/:id/password') @HttpCode(200) @RequireAccess({roles: ['SUPER_ADMIN'], permissions: ['users.write']})
+  @ApiOperation({summary: 'Super Admin only: set a temporary password for another account'})
+  @ApiZodBody(resetPasswordSchema, 'Revokes that account’s sessions. You cannot reset your own password here.')
+  @ApiRecord('The updated account, without secrets.')
+  resetPassword(@Param('id', new SchemaPipe(id)) key: string, @Body(new SchemaPipe(resetPasswordSchema)) input: z.output<typeof resetPasswordSchema>, @CurrentIdentity() user: Identity) {
+    return this.service.resetPassword(key, input, user.data.id);
+  }
+  @Post('users/:id/authenticator/reset') @HttpCode(200) @RequireAccess({roles: ['SUPER_ADMIN'], permissions: ['users.write']})
+  @ApiOperation({summary: 'Super Admin only: clear another account’s authenticator so it enrols again'})
+  @ApiRecord('The updated account. Recovery codes and sessions are discarded with the old enrolment.')
+  resetAuthenticator(@Param('id', new SchemaPipe(id)) key: string, @CurrentIdentity() user: Identity) {
+    return this.service.resetAuthenticator(key, user.data.id);
   }
   @Patch('users/:id') @RequireAccess({roles: ['SUPER_ADMIN'], permissions: ['users.write']})
   @ApiOperation({summary: 'Super Admin only: update an administrator account role or status'})

@@ -190,7 +190,8 @@ function Movements({id}: {id:string}) {
       {key:'date',label:'Date',render:r=>isoDay(r.date)}, {key:'kind',label:'Movement',render:r=>labelKind(r.kind)},
       {key:'qty',label:'Quantity',render:r=>r.cansPerBundle?`${r.quantity} bundles × ${r.cansPerBundle}`:r.quantity},
       {key:'ref',label:'Source',render:r=>r.invoiceId?'Invoice':r.transactionId?'Transaction':'Opening stock'},
-      {key:'notes',label:'Notes',render:r=>r.notes||'—'}, {key:'actor',label:'Recorded by',render:r=>r.actorId},
+      {key:'notes',label:'Notes',render:r=>r.notes||'—'},
+      {key:'actor',label:'Recorded by',render:r=>r.actorName??'Account removed'},
     ]}/><Pager meta={result.meta} change={(page,size)=>set({page,size})}/></>}</Result></Panel></section>;
 }
 

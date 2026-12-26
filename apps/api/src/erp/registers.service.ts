@@ -4,7 +4,7 @@ import { Prisma } from '../generated/prisma/client.js';
 import { DatabaseService } from '../database/database.service.js';
 import { paginated, paginationOffset, single, type Pagination } from '../common/pagination/pagination.js';
 import { literalSearch } from '../masters/master.schemas.js';
-import { conflict, day, found, lockPosting, post } from './posting.js';
+import { conflict, day, found, lockPosting, post, type Tx } from './posting.js';
 import { accountSchema, accountUpdate, employeeSchema, employeeUpdate, categorySchema, categoryUpdate, type MasterQuery, text } from './erp.schemas.js';
 import { hashPassword, assertNewPassword } from '../auth/password.js';
 
@@ -12,11 +12,13 @@ export const settingsSchema = z.strictObject({
   name: text(160).min(1), phone: text(40).default(''), address: text(300).default(''), email: z.union([z.literal(''),z.email().max(254)]).default(''),
   invoiceFooter: text(500).default(''), revision: z.number().int().min(0).max(2147483646),
 });
+const passwordField = z.string().refine(value => {try {assertNewPassword(value); return true;} catch {return false;}}, 'Use 15 to 128 characters.');
 export const newUserSchema = z.strictObject({
   email: z.email().max(254).trim().toLowerCase(), displayName: text(100).min(1),
-  password: z.string().refine(value => {try {assertNewPassword(value); return true;} catch {return false;}}, 'Use 15 to 128 characters.'),
+  password: passwordField,
   role: z.enum(['SUPER_ADMIN','OWNER']),
 });
+export const resetPasswordSchema = z.strictObject({password: passwordField});
 export const userStatusSchema = z.strictObject({role: z.enum(['SUPER_ADMIN','OWNER']), isActive: z.boolean()});
 export type Register = 'accounts' | 'employees' | 'expense-categories';
 const settingsDefault = {id: 1, name: 'Bismillah Plastics', phone: '', email: '', address: '', invoiceFooter: '', revision: 0};
@@ -132,11 +134,73 @@ export class RegistersService {
     return paginated(rows, q, count);
   }
 
+  /// Which table an audit entry's subject lives in, inferred from the action.
+  ///
+  /// subjectId is a bare string shared by five different kinds of record, so
+  /// there is nothing to join on directly. The action is what says where to
+  /// look, and settings carry a fixed id rather than a row reference.
+  private static readonly subjectKind: Record<string, 'user'|'employee'|'category'|'account'|'transaction'|'settings'> = {
+    USER_CREATE: 'user', USER_ACCESS_UPDATE: 'user', PASSWORD_CHANGE: 'user',
+    USER_PASSWORD_RESET: 'user', USER_MFA_RESET: 'user',
+    EMPLOYEE_CREATE: 'employee', EMPLOYEE_UPDATE: 'employee',
+    CATEGORY_CREATE: 'category', CATEGORY_UPDATE: 'category',
+    ACCOUNT_UPDATE: 'account',
+    PURCHASE_DRAFT_CANCEL: 'transaction',
+    BUSINESS_SETTINGS_UPDATE: 'settings',
+  };
+
+  /// Audit history with actor and subject resolved to names.
+  ///
+  /// A log of raw identifiers is not a log anyone can read. Names are resolved
+  /// for the page actually being shown — at most a handful of lookups keyed by
+  /// id — rather than denormalised onto the table, so renaming a record does
+  /// not leave the history disagreeing with the record it describes. A null
+  /// name means the row it referred to is gone, which the clients report
+  /// rather than hide.
   async audit(q: Pagination) {
     const db = this.db();
     const [rows, count] = await db.$transaction([db.businessAudit.findMany({orderBy: [{createdAt: 'desc'},{id: 'desc'}], ...paginationOffset(q)}),
       db.businessAudit.count()], {isolationLevel: 'RepeatableRead'});
-    return paginated(rows, q, count);
+
+    // subjectId is VarChar(40) while every table it points at keys on uuid.
+    // Comparing a non-uuid against a uuid column does not return nothing, it
+    // raises invalid input syntax and fails the whole page, so only uuid-shaped
+    // values are ever looked up. An id that fails this resolves to no name,
+    // which is the same outcome as a deleted record.
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const by = (kind: string) => [...new Set(rows
+      .filter(row => RegistersService.subjectKind[row.action] === kind)
+      .map(row => row.subjectId)
+      .filter(value => uuid.test(value)))];
+    // Only the kinds actually on this page are queried. The connection pool
+    // holds five, so firing one query per kind regardless would queue behind
+    // itself for no benefit on a page that usually touches one or two.
+    const lookup = async <T>(ids: string[], run: (ids: string[]) => Promise<T[]>) => ids.length ? run(ids) : [];
+    const actorIds = [...new Set(rows.map(row => row.actorId))].filter(value => uuid.test(value));
+    const [actors, users, employees, categories, accounts, transactions] = await Promise.all([
+      lookup(actorIds, ids => db.appUser.findMany({where: {id: {in: ids}}, select: {id: true, displayName: true}})),
+      lookup(by('user'), ids => db.appUser.findMany({where: {id: {in: ids}}, select: {id: true, displayName: true}})),
+      lookup(by('employee'), ids => db.employee.findMany({where: {id: {in: ids}}, select: {id: true, name: true}})),
+      lookup(by('category'), ids => db.expenseCategory.findMany({where: {id: {in: ids}}, select: {id: true, name: true}})),
+      lookup(by('account'), ids => db.paymentAccount.findMany({where: {id: {in: ids}}, select: {id: true, name: true}})),
+      lookup(by('transaction'), ids => db.businessTransaction.findMany({where: {id: {in: ids}}, select: {id: true, number: true, kind: true}})),
+    ]);
+    const names = new Map<string, string>([
+      ...users.map(row => [row.id, row.displayName] as const),
+      ...employees.map(row => [row.id, row.name] as const),
+      ...categories.map(row => [row.id, row.name] as const),
+      ...accounts.map(row => [row.id, row.name] as const),
+      ...transactions.map(row => [row.id, `${row.kind} #${row.number}`] as const),
+    ]);
+    const actorNames = new Map(actors.map(row => [row.id, row.displayName]));
+
+    return paginated(rows.map(row => ({
+      ...row,
+      actorName: actorNames.get(row.actorId) ?? null,
+      subjectName: RegistersService.subjectKind[row.action] === 'settings'
+        ? 'Business settings'
+        : names.get(row.subjectId) ?? null,
+    })), q, count);
   }
 
   async createUser({password, ...input}: z.output<typeof newUserSchema>, actorId: string) {
@@ -148,13 +212,62 @@ export class RegistersService {
     });
   }
 
+  /// Re-checks that the caller is still an active Super Admin inside the
+  /// transaction, because a role can be revoked between the guard and the
+  /// write. Shared by every administrative account change.
+  private async authorise(tx: Tx, id: string, actorId: string) {
+    const actor = found(await tx.appUser.findUnique({where: {id: actorId}, select: userFields}));
+    if (!actor.isActive || actor.role !== 'SUPER_ADMIN') conflict('ACCESS_CHANGED', 'Your administration access changed.');
+    found(await tx.appUser.findUnique({where: {id}, select: userFields}));
+  }
+
+  /// Sets a temporary password for another account.
+  ///
+  /// Refused on your own account on purpose: changing your own password goes
+  /// through Account security, which demands the current password *and* a
+  /// current authenticator code. Allowing a self-reset here would let anyone
+  /// holding a live session drop both of those requirements.
+  async resetPassword(id: string, input: z.output<typeof resetPasswordSchema>, actorId: string) {
+    if (id === actorId) conflict('SELF_CHANGE', 'Change your own password from Account security.');
+    // Hashed before the transaction: Argon2id is deliberately slow and must
+    // not run while holding the posting lock.
+    const passwordHash = await hashPassword(input.password);
+    return this.db().$transaction(async tx => {
+      await lockPosting(tx);
+      await this.authorise(tx, id, actorId);
+      const row = await tx.appUser.update({where: {id}, data: {passwordHash}, select: userFields});
+      await tx.authSession.deleteMany({where: {userId: id}});
+      await tx.mfaChallenge.deleteMany({where: {userId: id}});
+      await tx.businessAudit.create({data: {actorId, subjectId: id, action: 'USER_PASSWORD_RESET'}});
+      return single(row);
+    });
+  }
+
+  /// Clears another account's authenticator so it enrols again at next sign-in.
+  ///
+  /// The recovery codes go with it: they were issued against the secret being
+  /// discarded, so leaving them would hand out working entry to an enrolment
+  /// that no longer exists. Refused on your own account for the same reason as
+  /// resetPassword — your own replacement path is a recovery code.
+  async resetAuthenticator(id: string, actorId: string) {
+    if (id === actorId) conflict('SELF_CHANGE', 'Replace your own authenticator from Account security using a recovery code.');
+    return this.db().$transaction(async tx => {
+      await lockPosting(tx);
+      await this.authorise(tx, id, actorId);
+      const row = await tx.appUser.update({where: {id}, data: {mfaSecret: null, mfaLastStep: null}, select: userFields});
+      await tx.recoveryCode.deleteMany({where: {userId: id}});
+      await tx.authSession.deleteMany({where: {userId: id}});
+      await tx.mfaChallenge.deleteMany({where: {userId: id}});
+      await tx.businessAudit.create({data: {actorId, subjectId: id, action: 'USER_MFA_RESET'}});
+      return single(row);
+    });
+  }
+
   async userStatus(id: string, input: z.output<typeof userStatusSchema>, actorId: string) {
     if (id === actorId) conflict('SELF_CHANGE', 'Ask another Super Admin to change your role or status.');
     return this.db().$transaction(async tx => {
       await lockPosting(tx);
-      const actor = found(await tx.appUser.findUnique({where: {id: actorId}, select: userFields}));
-      if (!actor.isActive || actor.role !== 'SUPER_ADMIN') conflict('ACCESS_CHANGED', 'Your administration access changed.');
-      found(await tx.appUser.findUnique({where: {id}, select: userFields}));
+      await this.authorise(tx, id, actorId);
       const row = await tx.appUser.update({where: {id}, data: input, select: userFields});
       await tx.authSession.deleteMany({where: {userId: id}});
       await tx.mfaChallenge.deleteMany({where: {userId: id}});

@@ -3,7 +3,7 @@ import { FilterBar,SearchInput } from '../../components/Filters';
 import { ActionLink,useRecordNavigate } from '../../app/record-navigation';
 import { useRef,useState } from 'react';
 import { useParams } from 'react-router';
-import { Button, Field, Notice, PageHeader, Panel, Status } from '../../components/ui';
+import { Button, ConfirmDialog, Field, Notice, PageHeader, Panel, Status } from '../../components/ui';
 import { useAuth } from '../auth/AuthProvider';
 import { todayKarachi } from '../sales/sales-model';
 import { getRegister, getSettings, page, resource, type Account, type Employee, type Ref, type Register, type Settings } from './api';
@@ -127,7 +127,7 @@ function SettingsForm({settings,reload}: {settings:Settings;reload:()=>void}) {
 }
 
 type User = {id:string;displayName:string;email:string;role:'OWNER'|'SUPER_ADMIN';isActive:boolean};
-type Audit = {id:string;actorId:string;subjectId:string;action:string;createdAt:string};
+type Audit = {id:string;actorId:string;subjectId:string;action:string;createdAt:string;actorName:string|null;subjectName:string|null};
 export function Administration() {
   const {state:auth}=useAuth();
   const self=auth.kind==='ready'?auth.session.identity.data.id:null;
@@ -150,7 +150,10 @@ export function Administration() {
     <Panel title="Audit history"><Result load={audit}>{result=><><Table rows={result.data} columns={[
       {key:'action',label:'Action',render:r=>r.action.replaceAll('_',' ')},
       {key:'date',label:'Date (Pakistan)',render:r=>new Date(r.createdAt).toLocaleString('en-PK',{timeZone:'Asia/Karachi'})},
-      {key:'actor',label:'Actor ID',render:r=>r.actorId},{key:'subject',label:'Subject ID',render:r=>r.subjectId},
+      // A null name means the record it referred to no longer exists. Saying
+      // so beats printing the identifier it used to have.
+      {key:'actor',label:'Changed by',render:r=>r.actorName??'Account removed'},
+      {key:'subject',label:'Record',render:r=>r.subjectName??'No longer exists'},
     ]}/><Pager meta={result.meta} change={(auditPage,auditSize)=>set({auditPage,auditSize})}/></>}</Result></Panel>
   </section>;
 }
@@ -159,7 +162,8 @@ function UserForm({user,done}: {user?:User;done:()=>void}) {
   const [role,setRole]=useState<User['role']>(user?.role??'OWNER'),[active,setActive]=useState(user?.isActive??true);
   const state=useSave(body=>resource('/erp/users'+(user?'/'+user.id:''),user?'PATCH':'POST',body),done,false,user?'Access updated.':'User created.');
   const dirty=user?role!==user.role||active!==user.isActive:Boolean(name||email||password);
-  return <Panel title={user?'Manage '+user.displayName:'Create authorized user'}><form data-unsaved={dirty||undefined} onSubmit={e=>{e.preventDefault();void state.save(()=>
+  return <>
+    <Panel title={user?'Manage '+user.displayName:'Create authorized user'}><form data-unsaved={dirty||undefined} onSubmit={e=>{e.preventDefault();void state.save(()=>
     user?{role,isActive:active}:{role,email,displayName:name,password});}}>
     <fieldset className="form-grid" disabled={state.locked}>
       {user?<label className="ui-field">Status<select value={active?'active':'inactive'} onChange={e=>setActive(e.target.value==='active')}>
@@ -173,5 +177,42 @@ function UserForm({user,done}: {user?:User;done:()=>void}) {
     </fieldset>
     {user&&<p>Saving access changes revokes this user’s current sessions.</p>}
     <SaveStatus state={state}/><div className="form-actions"><Button type="submit" disabled={state.locked}>{user?'Save access':'Create user'}</Button></div>
-  </form></Panel>;
+  </form></Panel>
+    {user&&<AccountRecovery user={user} done={done}/>}
+  </>;
+}
+
+/// Recovery actions for someone else's account.
+///
+/// Neither is offered for your own account — the server refuses it, because
+/// changing your own password or authenticator goes through Account security,
+/// which demands a current code. The administration list already prevents
+/// selecting your own row, so this is never reachable for yourself.
+function AccountRecovery({user,done}: {user:User;done:()=>void}) {
+  const [password,setPassword]=useState('');
+  const [confirming,setConfirming]=useState(false);
+  const reset=useSave(body=>resource('/erp/users/'+user.id+'/password','POST',body),()=>{setPassword('');done();},false,'Temporary password set.');
+  const authenticator=useSave(()=>resource('/erp/users/'+user.id+'/authenticator/reset','POST',{}),()=>{setConfirming(false);done();},false,'Authenticator cleared.');
+  return <Panel title="Recover this account">
+    <p>Use these when {user.displayName} cannot sign in. Both sign the account out everywhere and are recorded in the audit history.</p>
+    <form data-unsaved={password!==''||undefined} onSubmit={e=>{e.preventDefault();void reset.save(()=>({password}));}}>
+      <fieldset className="form-grid" disabled={reset.locked}>
+        <Field label="Temporary password" type="password" autoComplete="new-password" required minLength={15} maxLength={128}
+          hint="Give it to them directly. They can change it from Account security once signed in." value={password} onChange={e=>setPassword(e.target.value)}/>
+      </fieldset>
+      <SaveStatus state={reset}/>
+      <div className="form-actions"><Button type="submit" disabled={reset.locked}>Set temporary password</Button></div>
+    </form>
+    <h2>Lost authenticator</h2>
+    <p>Clearing it makes {user.displayName} enrol a new authenticator at their next sign-in. Their existing recovery codes stop working, because those belong to the enrolment being replaced.</p>
+    <SaveStatus state={authenticator}/>
+    <div className="form-actions"><Button variant="danger" disabled={authenticator.locked} onClick={()=>setConfirming(true)}>Reset authenticator</Button></div>
+    <ConfirmDialog title={'Reset the authenticator for '+user.displayName+'?'} open={confirming} busy={authenticator.locked} onClose={()=>setConfirming(false)}>
+      <p>They will need to enrol a new one at their next sign-in, and their recovery codes will stop working. Do this only when they have lost access to both.</p>
+      <div className="form-actions">
+        <Button variant="secondary" disabled={authenticator.locked} onClick={()=>setConfirming(false)}>Cancel</Button>
+        <Button variant="danger" disabled={authenticator.locked} onClick={()=>void authenticator.save(()=>({}))}>Reset authenticator</Button>
+      </div>
+    </ConfirmDialog>
+  </Panel>;
 }
