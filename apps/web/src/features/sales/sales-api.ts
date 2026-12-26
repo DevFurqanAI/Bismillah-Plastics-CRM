@@ -1,40 +1,52 @@
-import { request,BusinessError } from '../masters/master-api.ts';
-export type Page<T>={data:T[];meta:{page:number;pageSize:number;total:number;totalPages:number}};
-export type Price={customerId:string;productId:string;rate:string;revision:number;product:{id:string;name:string;code:string;isActive:boolean}};
-export type Stock={id:string;code:string;name:string;isActive:boolean;cansPerBundle:number;stock:null|{bundles:number;cansPerBundle:number}};
-export type Movement={id:string;productId:string;date:string;kind:string;bundles:number;cansPerBundle:number;notes:string;invoiceId:string|null};
-export type Invoice={id:string;number:number;customerId:string;customerCode:string;customerName:string;date:string;total:string;received:string;notes:string};
-export type Line={id:string;productCode:string;productName:string;cansPerBundle:number;bundles:number;rate:string;total:string};
-export type Receipt={id:string;number:number;invoiceId:string;date:string;amount:string;method:string;notes:string};
-export type InvoiceDetail=Invoice&{lines:Line[];receipts:Receipt[]};
-export type LedgerEntry={id:string;date:string;kind:string;number:number;invoiceId:string;debit:string;credit:string;balance:string};
-export type Ledger=Page<LedgerEntry>&{customer:{id:string;code:string;name:string};summary:{debit:string;credit:string;balance:string}};
-function object(x:unknown):x is Record<string,unknown>{return x!==null&&typeof x==='object'&&!Array.isArray(x);}
-function fail():never{throw new BusinessError(0,'Unexpected transaction response. Reload before submitting again.');}
-function row(x:unknown){if(!object(x))return fail();return x;}
-function strings(x:Record<string,unknown>,keys:string[]){return keys.every(k=>typeof x[k]==='string');}
-function numbers(x:Record<string,unknown>,keys:string[]){return keys.every(k=>typeof x[k]==='number'&&Number.isSafeInteger(x[k]));}
-function amounts(x:Record<string,unknown>,keys:string[]){return keys.every(k=>typeof x[k]==='string'&&/^\d+(?:\.\d{1,2})?$/.test(x[k] as string));}
-function invoice(x:unknown):Invoice{const r=row(x);if(!strings(r,['id','customerId','customerCode','customerName','date','notes'])||!numbers(r,['number'])||!amounts(r,['total','received']))return fail();return r as Invoice;}
-function receipt(x:unknown):Receipt{const r=row(x);if(!strings(r,['id','invoiceId','date','method','notes'])||!numbers(r,['number'])||!amounts(r,['amount']))return fail();return r as Receipt;}
-function detail(x:unknown):InvoiceDetail{const r=row(x),base=invoice(r);if(!Array.isArray(r.lines)||!Array.isArray(r.receipts))return fail();return {...base,lines:r.lines.map(x=>{const l=row(x);if(!strings(l,['id','productCode','productName'])||!numbers(l,['cansPerBundle','bundles'])||!amounts(l,['rate','total']))return fail();return l as Line;}),receipts:r.receipts.map(receipt)};}
-function price(x:unknown):Price{const r=row(x),p=row(r.product);if(!strings(r,['customerId','productId'])||!numbers(r,['revision'])||!amounts(r,['rate'])||!strings(p,['id','code','name'])||typeof p.isActive!=='boolean')return fail();return r as Price;}
-function stock(x:unknown):Stock{const r=row(x);if(!strings(r,['id','code','name'])||!numbers(r,['cansPerBundle'])||typeof r.isActive!=='boolean')return fail();if(r.stock!==null){const s=row(r.stock);if(!numbers(s,['bundles','cansPerBundle']))return fail();}return r as Stock;}
-function movement(x:unknown):Movement{const r=row(x);if(!strings(r,['id','productId','date','kind','notes'])||!numbers(r,['bundles','cansPerBundle'])||!(r.invoiceId===null||typeof r.invoiceId==='string'))return fail();return r as Movement;}
-function entry(x:unknown):LedgerEntry{const r=row(x);if(!strings(r,['id','date','kind','invoiceId'])||!numbers(r,['number'])||!amounts(r,['debit','credit','balance']))return fail();return r as LedgerEntry;}
-function parsePage<T>(x:unknown,parse:(x:unknown)=>T,page:number):Page<T>{const r=row(x),m=row(r.meta);if(!Array.isArray(r.data)||!numbers(m,['page','pageSize','total','totalPages'])||m.page!==page||m.pageSize!==20||Number(m.total)<0||m.totalPages!==Math.ceil(Number(m.total)/Number(m.pageSize))||r.data.length>Number(m.pageSize))return fail();return {data:r.data.map(parse),meta:m as Page<T>['meta']};}
-async function list<T>(path:string,parse:(x:unknown)=>T,page:number,signal?:AbortSignal){return parsePage(await request(path+(path.includes('?')?'&':'?')+'page='+page+'&pageSize=20','GET',undefined,signal),parse,page);}
-async function single<T>(path:string,parse:(x:unknown)=>T,method='GET',body?:object,signal?:AbortSignal){return parse(row(await request(path,method,body,signal)).data);}
-const id=encodeURIComponent;
-export const listPrices=(customerId:string,page:number,signal?:AbortSignal)=>list('/sales/prices/'+id(customerId),price,page,signal);
-export async function savePrice(body:object){const r=row(row(await request('/sales/prices','PUT',body)).data);if(!strings(r,['customerId','productId'])||!numbers(r,['revision'])||!amounts(r,['rate']))return fail();return r;}
-export const listStocks=(page:number,signal?:AbortSignal)=>list('/finished-stock',stock,page,signal);
-export const listMovements=(productId:string,page:number,signal?:AbortSignal)=>list('/finished-stock/'+id(productId)+'/movements',movement,page,signal);
-export const postOpening=(body:object)=>single('/finished-stock/opening',movement,'POST',body);
-export const listInvoices=(page:number,customerId:string,signal?:AbortSignal)=>list('/sales/invoices'+(customerId?'?customerId='+id(customerId):''),invoice,page,signal);
-export const getInvoice=(invoiceId:string,signal?:AbortSignal)=>single('/sales/invoices/'+id(invoiceId),detail,'GET',undefined,signal);
-export const postInvoice=(body:object)=>single('/sales/invoices',detail,'POST',body);
-export const postReceipt=(body:object)=>single('/sales/receipts',receipt,'POST',body);
-export async function getLedger(customerId:string,page:number,signal?:AbortSignal):Promise<Ledger>{const x=row(await request('/sales/ledger/'+id(customerId)+'?page='+page+'&pageSize=20','GET',undefined,signal)),customer=row(x.customer),summary=row(x.summary);if(!strings(customer,['id','code','name'])||!amounts(summary,['debit','credit','balance']))return fail();return {...parsePage(x,entry,page),customer:customer as Ledger['customer'],summary:summary as Ledger['summary']};}
+import { BusinessError } from '../masters/master-api.ts';
+import { page, query, resource, type Line as BaseLine } from '../erp/api.ts';
 
-export async function getPrice(customerId:string,productId:string,signal?:AbortSignal){const x=row(await request('/sales/prices/'+id(customerId)+'/'+id(productId),'GET',undefined,signal)).data;if(x===null)return null;const r=row(x);if(!strings(r,['customerId','productId'])||!numbers(r,['revision'])||!amounts(r,['rate']))return fail();return r as Pick<Price,'customerId'|'productId'|'rate'|'revision'>;}
+export type Price = {customerId: string; productId: string; rate: string; revision: number;
+  product: {id: string; name: string; isActive: boolean}};
+export type Stock = {id: string; name: string; isActive: boolean; lowStockThreshold: number|null; stock: null|{quantity: number}};
+export type Movement = {id: string; productId: string; date: string; kind: string; quantity: number; cansPerBundle: number|null;
+  notes: string; invoiceId: string|null; transactionId: string|null; actorId: string; createdAt: string};
+export type Invoice = {id: string; number: number; customerId: string; customerName: string; date: string; total: string;
+  subtotal: string|null; discount: string; charges: string; received: string; notes: string;
+  state: 'DRAFT'|'POSTED'|'CANCELLED'; cancelledOn: string|null; cancellationReason: string|null;
+  reversal: {id: string; number: number}|null};
+export type Line = BaseLine & {cansPerBundle: number|null; unitCost: string|null};
+export type Receipt = {id: string; number: number; invoiceId: string; date: string; amount: string; method: string;
+  notes: string; reference: string; reversedOn: string|null; reversalReason: string|null; accountId: string|null;
+  account: {name: string}|null; invoice?: {customerName: string; number: number}};
+export type InvoiceDetail = Invoice & {lines: Line[]; receipts: Receipt[]};
+const id = encodeURIComponent;
+const amount = (value: unknown) => typeof value === 'string' && /^\d+(?:\.\d{1,2})?$/.test(value);
+function validateInvoice<T extends Invoice>(value: T): T {
+  if (!value || typeof value.id !== 'string' || typeof value.customerName !== 'string' || typeof value.date !== 'string'
+    || !Number.isSafeInteger(value.number) || !amount(value.total) || !amount(value.received) ||
+    !['POSTED','DRAFT','CANCELLED'].includes(value.state)) {
+    throw new BusinessError(0, 'Unexpected invoice response. Reload before submitting again.');
+  }
+  return value;
+}
+function validateDetail(value: InvoiceDetail) {
+  validateInvoice(value);
+  if (!Array.isArray(value.lines) || !Array.isArray(value.receipts) ||
+      value.lines.some(line => !line || !Number.isSafeInteger(line.quantity) || !amount(line.rate) || !amount(line.total))) {
+    throw new BusinessError(0, 'Unexpected invoice details. Reload before submitting again.');
+  }
+  return value;
+}
+export const listPrices = (customerId:string, number:number, signal?:AbortSignal) =>
+  page<Price>('/sales/prices/'+id(customerId)+query({page:number}),signal);
+export const savePrice = (body:object) => resource<Price>('/sales/prices','PUT',body);
+export const getPrice = (customerId:string,productId:string,signal?:AbortSignal) =>
+  resource<Pick<Price,'customerId'|'productId'|'rate'|'revision'>|null>('/sales/prices/'+id(customerId)+'/'+id(productId),'GET',undefined,signal);
+export const listStocks = (number:number, size:number, signal?:AbortSignal, filters?:{search:string;status:string;direction:string}) => page<Stock>('/finished-stock'+query({page:number,pageSize:size,...filters}),signal);
+export const listMovements = (productId:string, number:number, size:number, signal?:AbortSignal) =>
+  page<Movement>('/finished-stock/'+id(productId)+'/movements'+query({page:number,pageSize:size}),signal);
+export const postOpening = (body:object) => resource<Movement>('/finished-stock/opening','POST',body);
+export const listInvoices = (number:number,size:number,customerId:string,from:string,to:string,signal?:AbortSignal,sort?:{sort:string;direction:string}) =>
+  page<Invoice>('/sales/invoices'+query({page:number,pageSize:size,customerId,from,to,...sort}),signal).then(result=>({...result,data:result.data.map(validateInvoice)}));
+export const getInvoice = (invoiceId:string,signal?:AbortSignal) => resource<InvoiceDetail>('/sales/invoices/'+id(invoiceId),'GET',undefined,signal).then(validateDetail);
+export const postInvoice = (body:object) => resource<InvoiceDetail>('/sales/invoices','POST',body).then(validateDetail);
+export const postReceipt = (body:object) => resource<Receipt>('/sales/receipts','POST',body);
+export const listReceipts = (number:number,size:number,customerId:string,from:string,to:string,signal?:AbortSignal,sort?:{sort:string;direction:string}) =>
+  page<Receipt>('/sales/receipts'+query({page:number,pageSize:size,customerId,from,to,...sort}),signal);
+export const getReceipt = (receiptId:string,signal?:AbortSignal) => resource<Receipt>('/sales/receipts/'+id(receiptId),'GET',undefined,signal);

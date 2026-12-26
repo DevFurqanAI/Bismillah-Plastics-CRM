@@ -1,0 +1,73 @@
+import { request } from '../masters/master-api';
+import { useState } from 'react';
+import { useListState } from '../../app/list-state';
+import { DateFilter,FilterBar } from '../../components/Filters';
+import { Button, Notice, PageHeader, Panel } from '../../components/ui';
+import { query, type Page } from './api';
+import { EntryForm } from './Transactions';
+import { Back, Document, Pager, Picker, PrintButton, Result, Table, ExportButtons, exportRows, type ExportFormat, isoDay, labelKind, money, useLoad } from './shared';
+
+type Entry = {id:string; date:string; kind:string; reference:string; notes:string; amount:string; balance:string};
+type LedgerResponse = Page<Entry> & {name:string; balance:string; opening:string};
+const getLedger = async (path:string,signal?:AbortSignal) => {
+  return await request(path,'GET',undefined,signal) as LedgerResponse;
+};
+const captions = {customers:'Customer ledger',suppliers:'Supplier ledger',accounts:'Account statement'};
+function sourceLink(row:Entry) {
+  const id=row.id.split(':')[0];
+  if(row.kind==='OPENING')return null;
+  if(row.kind==='INVOICE'||row.kind==='SALE_RETURN')return '/sales/invoices/'+id;
+  if(row.kind==='CUSTOMER_RECEIPT'||row.kind==='RECEIPT_REVERSAL')return '/sales/receipts/'+id;
+  return '/transactions/'+id;
+}
+function split(value:string) {return value.startsWith('-')?['0.00',value.slice(1)]:[value,'0.00'];}
+export function Ledger({scope,fixedId}: {scope:'customers'|'suppliers'|'accounts';fixedId?:string}) {
+  const [{party:selected},set]=useListState({party:'',page:1});
+  const setSelected=(party:string)=>set({party,page:1});
+  const id=fixedId??selected;
+  return <section><PageHeader title={captions[scope]} actions={scope==='accounts'?<Back to="/accounts" label="Accounts"/>:<Back to={scope==='customers'?'/customers':'/suppliers'}/>}/>
+    {!fixedId&&<Panel><Picker source={scope} label={scope==='customers'?'Customer':scope==='suppliers'?'Supplier':'Account'} value={selected} onChange={setSelected} all optional/></Panel>}
+    {id&&<LedgerRecords key={scope+id} scope={scope} id={id}/>}
+  </section>;
+}
+function LedgerRecords({scope,id}: {scope:'customers'|'suppliers'|'accounts';id:string}) {
+  const [{from,to,page:number,size},set]=useListState({from:'',to:'',page:1,size:20});
+  const [opening,setOpening]=useState(false),[exporting,setExporting]=useState(false),[exportError,setExportError]=useState(false);
+  const path='/erp/ledgers/'+scope+'/'+id;
+  const load=useLoad(s=>getLedger(path+query({from,to,page:number,pageSize:size}),s),[path,from,to,number,size].join('/'));
+  const account=scope==='accounts';
+  const headers=['Date','Entry','Reference',account?'Money in':'Debit',account?'Money out':'Credit','Balance','Notes'];
+  async function download(format:ExportFormat) {
+    setExporting(true);setExportError(false);
+    try {
+      const rows:Entry[]=[];
+      for(let p=1;;p++){
+        const result=await getLedger(path+query({from,to,page:p,pageSize:100}));
+        rows.push(...result.data);
+        if(p>=result.meta.totalPages)break;
+      }
+      await exportRows(format,scope+'-statement',headers,rows.map(r=>[isoDay(r.date),labelKind(r.kind),r.reference,...split(r.amount),r.balance,r.notes]));
+    }catch{setExportError(true);}finally{setExporting(false);}
+  }
+  return <>
+    <Panel><FilterBar active={!!(from||to)} onClear={()=>set({from:'',to:'',page:1})}>
+      <DateFilter from={from} to={to} onChange={(from,to)=>set({from,to,page:1})}/>
+      <PrintButton label="Print statement page"/>
+      <ExportButtons disabled={!load.data?.meta.total} busy={exporting} download={format=>void download(format)}/>
+      {!account&&<Button variant="secondary" onClick={()=>setOpening(!opening)}>{opening?'Close opening balance form':'Record opening balance'}</Button>}
+    </FilterBar>{exportError&&<Notice tone="danger">The export failed. Try again.</Notice>}</Panel>
+    {opening&&!account&&<EntryForm kind={scope==='customers'?'CUSTOMER_OPENING':'SUPPLIER_OPENING'} inline party={id}
+      done={()=>{setOpening(false);load.retry();}}/>}
+    <Result load={load}>{result=><><Document title={captions[scope]+' · '+result.name}>
+      <div className="document-summary"><span>{from||'From first entry'} to {to||'today'}</span><span>Page {result.meta.page} of {Math.max(1,result.meta.totalPages)}</span></div>
+      <dl className="checks sales-totals"><div><dt>Balance before range</dt><dd>{money(result.opening)}</dd></div>
+        <div><dt>Balance through end date</dt><dd>{money(result.balance)}</dd></div></dl>
+      <Table rows={result.data.map(r=>({...r,id:r.id+':'+r.kind}))} rowHref={sourceLink} rowLabel={r=>r.reference||labelKind(r.kind)} columns={[
+        {key:'ref',label:headers[2],render:r=>r.reference||labelKind(r.kind)},
+        {key:'date',label:headers[0],render:r=>isoDay(r.date)},{key:'kind',label:headers[1],render:r=>labelKind(r.kind)},{key:'debit',label:headers[3],render:r=>money(split(r.amount)[0])},
+        {key:'credit',label:headers[4],render:r=>money(split(r.amount)[1])},{key:'balance',label:headers[5],render:r=>money(r.balance)},
+        {key:'notes',label:headers[6],render:r=>r.notes||'—'},
+      ]}/>
+    </Document><div className="no-print"><Pager meta={result.meta} change={(page,size)=>set({page,size})}/></div></>}</Result>
+  </>;
+}

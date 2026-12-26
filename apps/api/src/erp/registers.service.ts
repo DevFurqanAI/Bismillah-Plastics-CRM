@@ -1,0 +1,165 @@
+import { Injectable } from '@nestjs/common';
+import { z } from 'zod';
+import { Prisma } from '../generated/prisma/client.js';
+import { DatabaseService } from '../database/database.service.js';
+import { paginated, paginationOffset, single, type Pagination } from '../common/pagination/pagination.js';
+import { literalSearch } from '../masters/master.schemas.js';
+import { conflict, day, found, lockPosting, post } from './posting.js';
+import { accountSchema, accountUpdate, employeeSchema, employeeUpdate, categorySchema, categoryUpdate, type MasterQuery, text } from './erp.schemas.js';
+import { hashPassword, assertNewPassword } from '../auth/password.js';
+
+export const settingsSchema = z.strictObject({
+  name: text(160).min(1), phone: text(40).default(''), address: text(300).default(''), email: z.union([z.literal(''),z.email().max(254)]).default(''),
+  invoiceFooter: text(500).default(''), revision: z.number().int().min(0).max(2147483646),
+});
+export const newUserSchema = z.strictObject({
+  email: z.email().max(254).trim().toLowerCase(), displayName: text(100).min(1),
+  password: z.string().refine(value => {try {assertNewPassword(value); return true;} catch {return false;}}, 'Use 15 to 128 characters.'),
+  role: z.enum(['SUPER_ADMIN','OWNER']),
+});
+export const userStatusSchema = z.strictObject({role: z.enum(['SUPER_ADMIN','OWNER']), isActive: z.boolean()});
+export type Register = 'accounts' | 'employees' | 'expense-categories';
+const settingsDefault = {id: 1, name: 'Bismillah Plastics', phone: '', email: '', address: '', invoiceFooter: '', revision: 0};
+const userFields = {id: true, displayName: true, email: true, role: true, isActive: true, createdAt: true, updatedAt: true};
+const registerWhere = (q: MasterQuery) => ({
+  ...(q.status === 'all' ? {} : {isActive: q.status === 'active'}),
+  ...(q.search ? {name: {contains: literalSearch(q.search), mode: 'insensitive' as const}} : {}),
+});
+const registerArgs = (q: MasterQuery) => ({where: registerWhere(q), orderBy: [{name: 'asc' as const}, {id: 'asc' as const}], ...paginationOffset(q)});
+
+@Injectable()
+export class RegistersService {
+  constructor(private readonly database: DatabaseService) {}
+  private db() {return this.database.requireClient();}
+
+  async list(register: Register, q: MasterQuery) {
+    return this.db().$transaction(async tx => {
+      const args = registerArgs(q);
+      if (register === 'accounts') {
+        const data = await tx.paymentAccount.findMany(args);
+        const ids = data.map(a => a.id);
+        const balances = ids.length ? await tx.$queryRaw<{id: string; balance: string}[]>`
+          SELECT account_id AS id, sum(amount)::text AS balance FROM account_entries WHERE account_id IN (${Prisma.join(ids.map(id => Prisma.sql`${id}::uuid`))})
+          GROUP BY account_id` : [];
+        const byId = new Map(balances.map(row => [row.id, row.balance]));
+        return paginated(data.map(a => ({...a, balance: byId.get(a.id) ?? '0.00'})), q, await tx.paymentAccount.count({where: args.where}));
+      }
+      if (register === 'employees') return paginated(await tx.employee.findMany(args), q, await tx.employee.count({where: args.where}));
+      return paginated(await tx.expenseCategory.findMany(args), q, await tx.expenseCategory.count({where: args.where}));
+    }, {isolationLevel: 'RepeatableRead'});
+  }
+
+  async get(register: Register, id: string) {
+    const db = this.db();
+    if (register === 'accounts') return single(found(await db.paymentAccount.findUnique({where: {id}})));
+    if (register === 'employees') return single(found(await db.employee.findUnique({where: {id}})));
+    return single(found(await db.expenseCategory.findUnique({where: {id}})));
+  }
+
+  createAccount(input: z.output<typeof accountSchema>, actorId: string) {
+    return post(this.db(), 'ACCOUNT_CREATE', actorId, input, async tx => {
+      const {requestId, openingDate, ...data} = input;
+      return (await tx.paymentAccount.create({data: {...data, openingDate: day(openingDate), actorId}})).id;
+    }, (tx, id) => tx.paymentAccount.findUniqueOrThrow({where: {id}}));
+  }
+
+  async createEmployee(input: z.output<typeof employeeSchema>, actorId: string) {
+    return this.db().$transaction(async tx => {
+      const row = await tx.employee.create({data: {...input, joiningDate: day(input.joiningDate)}});
+      await tx.businessAudit.create({data: {actorId, subjectId: row.id, action: 'EMPLOYEE_CREATE'}});
+      return single(row);
+    });
+  }
+
+  async createCategory(input: z.output<typeof categorySchema>, actorId: string) {
+    return this.db().$transaction(async tx => {
+      const row = await tx.expenseCategory.create({data: input});
+      await tx.businessAudit.create({data: {actorId, subjectId: row.id, action: 'CATEGORY_CREATE'}});
+      return single(row);
+    });
+  }
+
+  async updateAccount(id: string, {revision, ...input}: z.output<typeof accountUpdate>, actorId: string) {
+    return this.db().$transaction(async tx => {
+      await lockPosting(tx);
+      const result = await tx.paymentAccount.updateMany({where: {id, revision}, data: {...input, revision: {increment: 1}}});
+      if (!result.count) conflict('STALE_RECORD', 'Reload the account before editing.');
+      await tx.businessAudit.create({data: {actorId, subjectId: id, action: 'ACCOUNT_UPDATE'}});
+      return single(await tx.paymentAccount.findUniqueOrThrow({where: {id}}));
+    });
+  }
+
+  async updateEmployee(id: string, {revision, ...input}: z.output<typeof employeeUpdate>, actorId: string) {
+    return this.db().$transaction(async tx => {
+      await lockPosting(tx);
+      const joiningDate = day(input.joiningDate);
+      const earlierProduction = await tx.businessTransaction.findFirst({where: {employeeId: id, kind: 'PRODUCTION', date: {lt: joiningDate}}});
+      if (earlierProduction) conflict('EMPLOYEE_DATE', 'Joining date cannot follow existing employee production.');
+      const result = await tx.employee.updateMany({where: {id, revision}, data: {...input, joiningDate, revision: {increment: 1}}});
+      if (!result.count) conflict('STALE_RECORD', 'Reload the employee before editing.');
+      await tx.businessAudit.create({data: {actorId, subjectId: id, action: 'EMPLOYEE_UPDATE'}});
+      return single(await tx.employee.findUniqueOrThrow({where: {id}}));
+    });
+  }
+
+  async updateCategory(id: string, {revision, ...input}: z.output<typeof categoryUpdate>, actorId: string) {
+    return this.db().$transaction(async tx => {
+      await lockPosting(tx);
+      const result = await tx.expenseCategory.updateMany({where: {id, revision}, data: {...input, revision: {increment: 1}}});
+      if (!result.count) conflict('STALE_RECORD', 'Reload the category before editing.');
+      await tx.businessAudit.create({data: {actorId, subjectId: id, action: 'CATEGORY_UPDATE'}});
+      return single(await tx.expenseCategory.findUniqueOrThrow({where: {id}}));
+    });
+  }
+
+  async settings() { return single(await this.db().businessSettings.findUnique({where: {id: 1}}) ?? settingsDefault); }
+  async saveSettings({revision, ...input}: z.output<typeof settingsSchema>, actorId: string) {
+    return this.db().$transaction(async tx => {
+      await lockPosting(tx);
+      const prior = await tx.businessSettings.findUnique({where: {id: 1}});
+      if ((prior?.revision ?? 0) !== revision) conflict('STALE_RECORD', 'Reload settings before editing.');
+      const row = prior ? await tx.businessSettings.update({where: {id: 1}, data: {...input, revision: {increment: 1}}})
+        : await tx.businessSettings.create({data: {...input, id: 1}});
+      await tx.businessAudit.create({data: {actorId, subjectId: '1', action: 'BUSINESS_SETTINGS_UPDATE'}});
+      return single(row);
+    });
+  }
+
+  async users(q: Pagination) {
+    const db = this.db();
+    const [rows, count] = await db.$transaction([db.appUser.findMany({select: userFields, orderBy: [{email: 'asc'},{id: 'asc'}], ...paginationOffset(q)}),
+      db.appUser.count()], {isolationLevel: 'RepeatableRead'});
+    return paginated(rows, q, count);
+  }
+
+  async audit(q: Pagination) {
+    const db = this.db();
+    const [rows, count] = await db.$transaction([db.businessAudit.findMany({orderBy: [{createdAt: 'desc'},{id: 'desc'}], ...paginationOffset(q)}),
+      db.businessAudit.count()], {isolationLevel: 'RepeatableRead'});
+    return paginated(rows, q, count);
+  }
+
+  async createUser({password, ...input}: z.output<typeof newUserSchema>, actorId: string) {
+    const passwordHash = await hashPassword(password);
+    return this.db().$transaction(async tx => {
+      const row = await tx.appUser.create({data: {...input, passwordHash}, select: userFields});
+      await tx.businessAudit.create({data: {actorId, subjectId: row.id, action: 'USER_CREATE'}});
+      return single(row);
+    });
+  }
+
+  async userStatus(id: string, input: z.output<typeof userStatusSchema>, actorId: string) {
+    if (id === actorId) conflict('SELF_CHANGE', 'Ask another Super Admin to change your role or status.');
+    return this.db().$transaction(async tx => {
+      await lockPosting(tx);
+      const actor = found(await tx.appUser.findUnique({where: {id: actorId}, select: userFields}));
+      if (!actor.isActive || actor.role !== 'SUPER_ADMIN') conflict('ACCESS_CHANGED', 'Your administration access changed.');
+      found(await tx.appUser.findUnique({where: {id}, select: userFields}));
+      const row = await tx.appUser.update({where: {id}, data: input, select: userFields});
+      await tx.authSession.deleteMany({where: {userId: id}});
+      await tx.mfaChallenge.deleteMany({where: {userId: id}});
+      await tx.businessAudit.create({data: {actorId, subjectId: id, action: 'USER_ACCESS_UPDATE'}});
+      return single(row);
+    });
+  }
+}

@@ -1,6 +1,6 @@
 {
   "name": "bismillah-plastics-crm",
-  "version": "0.7.0",
+  "version": "0.8.1-dev.1",
   "private": true,
   "workspaces": [
     "apps/web",
@@ -26,7 +26,8 @@
     "auth:bootstrap": "npm run auth:bootstrap -w @bp/api",
     "auth:test:deploy": "npm run auth:test:deploy -w @bp/api",
     "auth:test:db": "npm run auth:test:db -w @bp/api",
-    "auth:mfa:key": "npm run auth:mfa:key -w @bp/api"
+    "auth:mfa:key": "npm run auth:mfa:key -w @bp/api",
+    "openapi:export": "npm run openapi:export -w @bp/api"
   },
   "packageManager": "npm@11.21.3",
   "overrides": {

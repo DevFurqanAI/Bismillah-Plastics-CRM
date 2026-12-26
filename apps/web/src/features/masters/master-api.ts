@@ -15,7 +15,7 @@ export async function request(path:string,method='GET',body?:object,signal?:Abor
    const error=record(data)&&record(data.error)?data.error:{};
    const fields:Record<string,string>=Object.create(null);
    if(record(error.fieldErrors))for(const [key,value] of Object.entries(error.fieldErrors))if(Array.isArray(value)&&typeof value[0]==='string')fields[key]=value[0];
-   const message=res.status===401?'Your session has expired. Sign in again.':res.status===403?'You do not have permission for this action.':res.status===409&&error.code==='STALE_RECORD'?'This record has changed. Reload it before saving again.':res.status===409&&error.code==='CONFLICT'?'This record code already exists. Choose a unique code.':res.status===409&&typeof error.message==='string'?error.message:res.status===409?'The operation conflicts with current data. Reload and retry.':res.status===404?'Record not found.':res.status===400?'Please correct the entered details.':'The service could not complete the request.';
+   const message=res.status===401?'Your session has expired. Sign in again.':res.status===403?'You do not have permission for this action.':res.status===409&&error.code==='STALE_RECORD'?'This record has changed. Reload it before saving again.':res.status===409&&error.code==='CONFLICT'?'This record conflicts with an existing entry.':res.status===409&&typeof error.message==='string'?error.message:res.status===409?'The operation conflicts with current data. Reload and retry.':res.status===404?'Record not found.':res.status===400?'Please correct the entered details.':'The service could not complete the request.';
    throw new BusinessError(res.status,message,fields,typeof error.code==='string'?error.code:'');
   }
   return data;
@@ -25,10 +25,12 @@ export async function request(path:string,method='GET',body?:object,signal?:Abor
 function parseRow(kind:MasterKind,x:unknown):MasterRecord{
  const fail=()=>{throw new BusinessError(0,'Unexpected record response.');};
  if(!record(x))return fail();
- for(const key of ['id','code','name','notes','createdAt','updatedAt'])if(typeof x[key]!=='string')return fail();
+ for(const key of ['id','name','notes','createdAt','updatedAt'])if(typeof x[key]!=='string')return fail();
  if(typeof x.id!=='string'||!/^[0-9a-f-]{36}$/i.test(x.id)||typeof x.isActive!=='boolean'||typeof x.revision!=='number'||!Number.isSafeInteger(x.revision)||x.revision<1)return fail();
  if(kind==='products'){
-  if(!['HDPE','PET'].includes(String(x.material))||typeof x.cansPerBundle!=='number'||!Number.isSafeInteger(x.cansPerBundle)||x.cansPerBundle<1||typeof x.pieceworkRate!=='string'||!/^\d+(?:\.\d{1,2})?$/.test(x.pieceworkRate))return fail();
+  if(typeof x.size !== 'string' || typeof x.sellingPrice !== 'string' ||
+     !(typeof x.costPrice === 'string' || x.costPrice === null) ||
+     !(typeof x.lowStockThreshold === 'number' || x.lowStockThreshold === null)) return fail();
  }else for(const key of ['contactName','phone','email','address','city'])if(typeof x[key]!=='string')return fail();
  return x as MasterRecord;
 }

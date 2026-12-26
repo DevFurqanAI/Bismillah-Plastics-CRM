@@ -45,6 +45,13 @@ model AppUser {
   @@map("app_users")
 }
 
+enum SessionClient {
+  WEB
+  NATIVE
+
+  @@map("session_client")
+}
+
 model AuthSession {
   id        String   @id @default(uuid()) @db.Uuid
   userId    String   @map("user_id") @db.Uuid
@@ -52,6 +59,7 @@ model AuthSession {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
   mfaVerifiedAt DateTime @map("mfa_verified_at") @db.Timestamptz(3)
+  clientType SessionClient @default(WEB) @map("client_type")
   user      AppUser  @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
@@ -83,27 +91,27 @@ model RecoveryCode {
 
 model Product {
   id             String   @id @default(uuid()) @db.Uuid
-  code           String   @unique @db.VarChar(40)
   name           String   @db.VarChar(160)
-  material       String   @db.VarChar(8)
-  cansPerBundle  Int      @map("cans_per_bundle")
-  pieceworkRate  Decimal  @map("piecework_rate") @db.Decimal(14, 2)
   notes          String   @default("") @db.VarChar(1000)
   isActive       Boolean  @default(true) @map("is_active")
   revision       Int      @default(1)
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
   @@index([isActive, name])
+  size String @default("") @db.VarChar(80)
+  sellingPrice Decimal @default(0) @map("selling_price") @db.Decimal(14,2)
+  costPrice Decimal? @map("cost_price") @db.Decimal(14,2)
+  lowStockThreshold Int? @map("low_stock_threshold")
   customerPrices CustomerPrice[]
   stock FinishedStock?
   stockMovements StockMovement[]
   saleLines SaleLine[]
+  businessLines BusinessLine[]
   @@map("products")
 }
 
 model Customer {
   id             String   @id @default(uuid()) @db.Uuid
-  code           String   @unique @db.VarChar(40)
   name           String   @db.VarChar(160)
   contactName    String   @default("") @map("contact_name") @db.VarChar(120)
   phone          String   @default("") @db.VarChar(40)
@@ -118,12 +126,12 @@ model Customer {
   @@index([isActive, name])
   prices CustomerPrice[]
   invoices SaleInvoice[]
+  postings BusinessTransaction[]
   @@map("customers")
 }
 
 model Supplier {
   id             String   @id @default(uuid()) @db.Uuid
-  code           String   @unique @db.VarChar(40)
   name           String   @db.VarChar(160)
   contactName    String   @default("") @map("contact_name") @db.VarChar(120)
   phone          String   @default("") @db.VarChar(40)
@@ -136,13 +144,15 @@ model Supplier {
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
   @@index([isActive, name])
+  postings BusinessTransaction[]
   @@map("suppliers")
 }
 
 model CustomerPrice {
   customerId String @map("customer_id") @db.Uuid
   productId String @map("product_id") @db.Uuid
-  rate Decimal @db.Decimal(14,2)
+  rate Decimal? @db.Decimal(14,2)
+  legacyBundleRate Decimal? @map("legacy_bundle_rate") @db.Decimal(14,2)
   revision Int @default(1)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
   customer Customer @relation(fields:[customerId],references:[id],onDelete:Restrict)
@@ -153,8 +163,9 @@ model CustomerPrice {
 }
 model FinishedStock {
   productId String @id @map("product_id") @db.Uuid
-  bundles Int @default(0)
-  cansPerBundle Int @map("cans_per_bundle")
+  quantity Int @default(0)
+  bundles Int?
+  cansPerBundle Int? @map("cans_per_bundle")
   product Product @relation(fields:[productId],references:[id],onDelete:Restrict)
   @@map("finished_stock")
 }
@@ -165,13 +176,16 @@ model StockMovement {
   requestId String? @unique @map("request_id") @db.Uuid
   date DateTime @db.Date
   kind String @db.VarChar(16)
-  bundles Int
-  cansPerBundle Int @map("cans_per_bundle")
+  quantity Int
+  cansPerBundle Int? @map("cans_per_bundle")
   notes String @default("") @db.VarChar(500)
   actorId String @map("actor_id") @db.Uuid
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   product Product @relation(fields:[productId],references:[id],onDelete:Restrict)
   invoice SaleInvoice? @relation(fields:[invoiceId],references:[id],onDelete:Restrict)
+  transactionId String? @map("transaction_id") @db.Uuid
+  transaction BusinessTransaction? @relation(fields:[transactionId],references:[id],onDelete:Restrict)
+  @@index([transactionId])
   @@index([productId,date])
   @@index([invoiceId])
   @@map("stock_movements")
@@ -181,14 +195,25 @@ model SaleInvoice {
   number Int @unique @default(autoincrement())
   requestId String @unique @map("request_id") @db.Uuid
   customerId String @map("customer_id") @db.Uuid
-  customerCode String @map("customer_code") @db.VarChar(40)
   customerName String @map("customer_name") @db.VarChar(160)
   date DateTime @db.Date
   total Decimal @db.Decimal(14,2)
+  state PostingState @default(POSTED)
+  subtotal Decimal? @db.Decimal(14,2)
+  discount Decimal @default(0) @db.Decimal(14,2)
+  charges Decimal @default(0) @db.Decimal(14,2)
+  postedBy String? @map("posted_by") @db.Uuid
+  postedAt DateTime? @map("posted_at") @db.Timestamptz(3)
+  cancelledBy String? @map("cancelled_by") @db.Uuid
+  cancelledOn DateTime? @map("cancelled_on") @db.Date
+  cancellationReason String? @map("cancellation_reason") @db.VarChar(500)
   received Decimal @default(0) @db.Decimal(14,2)
   notes String @default("") @db.VarChar(500)
   actorId String @map("actor_id") @db.Uuid
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  reversesId String? @unique @map("reverses_id") @db.Uuid
+  reverses SaleInvoice? @relation("InvoiceReversal", fields:[reversesId], references:[id], onDelete:Restrict)
+  reversal SaleInvoice? @relation("InvoiceReversal")
   customer Customer @relation(fields:[customerId],references:[id],onDelete:Restrict)
   lines SaleLine[]
   receipts SaleReceipt[]
@@ -200,12 +225,12 @@ model SaleLine {
   id String @id @default(uuid()) @db.Uuid
   invoiceId String @map("invoice_id") @db.Uuid
   productId String @map("product_id") @db.Uuid
-  productCode String @map("product_code") @db.VarChar(40)
   productName String @map("product_name") @db.VarChar(160)
-  cansPerBundle Int @map("cans_per_bundle")
-  bundles Int
+  cansPerBundle Int? @map("cans_per_bundle")
+  quantity Int
   rate Decimal @db.Decimal(14,2)
   total Decimal @db.Decimal(14,2)
+  unitCost Decimal? @map("unit_cost") @db.Decimal(14,2)
   invoice SaleInvoice @relation(fields:[invoiceId],references:[id],onDelete:Restrict)
   product Product @relation(fields:[productId],references:[id],onDelete:Restrict)
   @@unique([invoiceId,productId])
@@ -224,15 +249,170 @@ model SaleReceipt {
   actorId String @map("actor_id") @db.Uuid
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   invoice SaleInvoice @relation(fields:[invoiceId],references:[id],onDelete:Restrict)
+  accountId String? @map("account_id") @db.Uuid
+  account PaymentAccount? @relation(fields:[accountId],references:[id],onDelete:Restrict)
+  reversedOn DateTime? @map("reversed_on") @db.Date
+  reversedBy String? @map("reversed_by") @db.Uuid
+  reversalReason String? @map("reversal_reason") @db.VarChar(500)
+  reference String @default("") @db.VarChar(100)
+  @@index([accountId,date])
   @@index([invoiceId,date])
   @@map("sale_receipts")
 }
-model SalesRequest {
+enum BusinessKind {
+  PURCHASE
+  SUPPLIER_PAYMENT
+  CUSTOMER_PAYMENT
+  SUPPLIER_OPENING
+  CUSTOMER_OPENING
+  PRODUCTION
+  ADJUSTMENT
+  DAMAGE
+  EXPENSE
+  CONTRIBUTION
+  WITHDRAWAL
+  TRANSFER
+}
+enum PostingState {
+  DRAFT
+  POSTED
+  CANCELLED
+}
+enum AccountKind {
+  CASH
+  BANK
+}
+
+model PaymentAccount {
+  id String @id @default(uuid()) @db.Uuid
+  name String @unique @db.VarChar(120)
+  kind AccountKind
+  details String @default("") @db.VarChar(300)
+  openingBalance Decimal @default(0) @map("opening_balance") @db.Decimal(14,2)
+  openingDate DateTime @map("opening_date") @db.Date
+  isActive Boolean @default(true) @map("is_active")
+  revision Int @default(1)
+  actorId String @map("actor_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  incoming BusinessTransaction[] @relation("Incoming")
+  outgoing BusinessTransaction[] @relation("Outgoing")
+  receipts SaleReceipt[]
+  @@map("payment_accounts")
+}
+
+model Employee {
+  id String @id @default(uuid()) @db.Uuid
+  name String @db.VarChar(160)
+  phone String @default("") @db.VarChar(40)
+  address String @default("") @db.VarChar(300)
+  joiningDate DateTime @map("joining_date") @db.Date
+  designation String @default("") @db.VarChar(120)
+  employmentType String @default("") @map("employment_type") @db.VarChar(80)
+  notes String @default("") @db.VarChar(500)
+  isActive Boolean @default(true) @map("is_active")
+  revision Int @default(1)
+  production BusinessTransaction[]
+  @@index([name])
+  @@map("employees")
+}
+
+model ExpenseCategory {
+  id String @id @default(uuid()) @db.Uuid
+  name String @unique @db.VarChar(120)
+  isActive Boolean @default(true) @map("is_active")
+  revision Int @default(1)
+  expenses BusinessTransaction[]
+  @@map("expense_categories")
+}
+
+model BusinessTransaction {
+  id String @id @default(uuid()) @db.Uuid
+  number Int @unique @default(autoincrement())
+  kind BusinessKind
+  state PostingState @default(POSTED)
+  date DateTime @db.Date
+  subtotal Decimal @default(0) @db.Decimal(14,2)
+  discount Decimal @default(0) @db.Decimal(14,2)
+  charges Decimal @default(0) @db.Decimal(14,2)
+  amount Decimal @default(0) @db.Decimal(14,2)
+  reference String @default("") @db.VarChar(100)
+  notes String @default("") @db.VarChar(500)
+  partyName String @default("") @map("party_name") @db.VarChar(160)
+  customerId String? @map("customer_id") @db.Uuid
+  supplierId String? @map("supplier_id") @db.Uuid
+  employeeId String? @map("employee_id") @db.Uuid
+  categoryId String? @map("category_id") @db.Uuid
+  incomingId String? @map("incoming_id") @db.Uuid
+  outgoingId String? @map("outgoing_id") @db.Uuid
+  billId String? @map("bill_id") @db.Uuid
+  reversesId String? @unique @map("reverses_id") @db.Uuid
+  actorId String @map("actor_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  postedAt DateTime? @map("posted_at") @db.Timestamptz(3)
+  postedBy String? @map("posted_by") @db.Uuid
+  customer Customer? @relation(fields:[customerId],references:[id],onDelete:Restrict)
+  supplier Supplier? @relation(fields:[supplierId],references:[id],onDelete:Restrict)
+  employee Employee? @relation(fields:[employeeId],references:[id],onDelete:Restrict)
+  category ExpenseCategory? @relation(fields:[categoryId],references:[id],onDelete:Restrict)
+  incoming PaymentAccount? @relation("Incoming",fields:[incomingId],references:[id],onDelete:Restrict)
+  outgoing PaymentAccount? @relation("Outgoing",fields:[outgoingId],references:[id],onDelete:Restrict)
+  bill BusinessTransaction? @relation("BillPayments",fields:[billId],references:[id],onDelete:Restrict)
+  payments BusinessTransaction[] @relation("BillPayments")
+  reverses BusinessTransaction? @relation("Reversal",fields:[reversesId],references:[id],onDelete:Restrict)
+  reversal BusinessTransaction? @relation("Reversal")
+  lines BusinessLine[]
+  movements StockMovement[]
+  @@index([kind,date])
+  @@index([customerId,date])
+  @@index([supplierId,date])
+  @@index([employeeId,date])
+  @@index([incomingId,date])
+  @@index([outgoingId,date])
+  @@index([billId])
+  @@map("business_transactions")
+}
+
+model BusinessLine {
+  id String @id @default(uuid()) @db.Uuid
+  transactionId String @map("transaction_id") @db.Uuid
+  productId String @map("product_id") @db.Uuid
+  productName String @map("product_name") @db.VarChar(160)
+  quantity Int
+  rate Decimal @db.Decimal(14,2)
+  total Decimal @db.Decimal(14,2)
+  transaction BusinessTransaction @relation(fields:[transactionId],references:[id],onDelete:Restrict)
+  product Product @relation(fields:[productId],references:[id],onDelete:Restrict)
+  @@unique([transactionId,productId])
+  @@index([productId])
+  @@map("business_lines")
+}
+
+model ErpRequest {
   id String @id @db.Uuid
-  kind String @db.VarChar(16)
   fingerprint String @db.Char(64)
   actorId String @map("actor_id") @db.Uuid
   resultId String @map("result_id") @db.Uuid
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  @@map("sales_requests")
+  @@map("erp_requests")
+}
+
+model BusinessSettings {
+  id Int @id
+  name String @db.VarChar(160)
+  phone String @default("") @db.VarChar(40)
+  email String @default("") @db.VarChar(254)
+  address String @default("") @db.VarChar(300)
+  invoiceFooter String @default("") @map("invoice_footer") @db.VarChar(500)
+  revision Int @default(1)
+  @@map("business_settings")
+}
+
+model BusinessAudit {
+  id String @id @default(uuid()) @db.Uuid
+  actorId String @map("actor_id") @db.Uuid
+  subjectId String @map("subject_id") @db.VarChar(40)
+  action String @db.VarChar(40)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  @@index([createdAt])
+  @@map("business_audit")
 }
