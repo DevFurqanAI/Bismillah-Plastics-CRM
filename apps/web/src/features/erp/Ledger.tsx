@@ -3,7 +3,8 @@ import { useState } from 'react';
 import { useListState } from '../../app/list-state';
 import { DateFilter,FilterBar } from '../../components/Filters';
 import { Button, Notice, PageHeader, Panel } from '../../components/ui';
-import { query, type Page } from './api';
+import { type Page } from './api';
+import { apiQuery, businessDate, recordId } from '../../app/query-contract';
 import { EntryForm } from './Transactions';
 import { Back, Document, Pager, Picker, PrintButton, Result, Table, ExportButtons, exportRows, type ExportFormat, isoDay, labelKind, money, useLoad } from './shared';
 
@@ -21,8 +22,18 @@ function sourceLink(row:Entry) {
   return '/transactions/'+id;
 }
 function split(value:string) {return value.startsWith('-')?['0.00',value.slice(1)]:[value,'0.00'];}
+/// Spells out what the closing balance means, because the sign reads the
+/// opposite way on a customer, a supplier and an account.
+function balanceMeaning(scope:'customers'|'suppliers'|'accounts',balance:string) {
+  const amount=Number(balance);
+  if(!Number.isFinite(amount)||amount===0)return 'This ledger is settled in full.';
+  const owed=amount>0;
+  if(scope==='customers')return owed?'The customer owes this amount.':'The customer is in credit by this amount.';
+  if(scope==='suppliers')return owed?'This amount is payable to the supplier.':'An advance is held with the supplier.';
+  return owed?'Funds available in this account.':'This account is overdrawn.';
+}
 export function Ledger({scope,fixedId}: {scope:'customers'|'suppliers'|'accounts';fixedId?:string}) {
-  const [{party:selected},set]=useListState({party:'',page:1});
+  const [{party:selected},set]=useListState({party:'',page:1},{party:recordId});
   const setSelected=(party:string)=>set({party,page:1});
   const id=fixedId??selected;
   return <section><PageHeader title={captions[scope]} actions={scope==='accounts'?<Back to="/accounts" label="Accounts"/>:<Back to={scope==='customers'?'/customers':'/suppliers'}/>}/>
@@ -31,10 +42,10 @@ export function Ledger({scope,fixedId}: {scope:'customers'|'suppliers'|'accounts
   </section>;
 }
 function LedgerRecords({scope,id}: {scope:'customers'|'suppliers'|'accounts';id:string}) {
-  const [{from,to,page:number,size},set]=useListState({from:'',to:'',page:1,size:20});
+  const [{from,to,page:number,size},set]=useListState({from:'',to:'',page:1,size:20},{from:businessDate,to:businessDate});
   const [opening,setOpening]=useState(false),[exporting,setExporting]=useState(false),[exportError,setExportError]=useState(false);
   const path='/erp/ledgers/'+scope+'/'+id;
-  const load=useLoad(s=>getLedger(path+query({from,to,page:number,pageSize:size}),s),[path,from,to,number,size].join('/'));
+  const load=useLoad(s=>getLedger(path+apiQuery('/erp/ledgers',{from,to,page:number,pageSize:size}),s),[path,from,to,number,size].join('/'));
   const account=scope==='accounts';
   const headers=['Date','Entry','Reference',account?'Money in':'Debit',account?'Money out':'Credit','Balance','Notes'];
   async function download(format:ExportFormat) {
@@ -42,7 +53,7 @@ function LedgerRecords({scope,id}: {scope:'customers'|'suppliers'|'accounts';id:
     try {
       const rows:Entry[]=[];
       for(let p=1;;p++){
-        const result=await getLedger(path+query({from,to,page:p,pageSize:100}));
+        const result=await getLedger(path+apiQuery('/erp/ledgers',{from,to,page:p,pageSize:100}));
         rows.push(...result.data);
         if(p>=result.meta.totalPages)break;
       }
@@ -62,7 +73,10 @@ function LedgerRecords({scope,id}: {scope:'customers'|'suppliers'|'accounts';id:
       <div className="document-summary"><span>{from||'From first entry'} to {to||'today'}</span><span>Page {result.meta.page} of {Math.max(1,result.meta.totalPages)}</span></div>
       <dl className="checks sales-totals"><div><dt>Balance before range</dt><dd>{money(result.opening)}</dd></div>
         <div><dt>Balance through end date</dt><dd>{money(result.balance)}</dd></div></dl>
-      <Table rows={result.data.map(r=>({...r,id:r.id+':'+r.kind}))} rowHref={sourceLink} rowLabel={r=>r.reference||labelKind(r.kind)} columns={[
+      {/* The same figure means opposite things per ledger, so say which. */}
+      <p className="ledger-meaning">{balanceMeaning(scope,result.balance)}</p>
+      <Table rows={result.data.map(r=>({...r,id:r.id+':'+r.kind}))} rowHref={sourceLink} rowLabel={r=>r.reference||labelKind(r.kind)}
+        filtered={!!(from||to)} emptyTitle="No entries" emptyDescription={account?'This account has no postings yet.':'This ledger has no postings yet. Record an opening balance or a transaction to start it.'} columns={[
         {key:'ref',label:headers[2],render:r=>r.reference||labelKind(r.kind)},
         {key:'date',label:headers[0],render:r=>isoDay(r.date)},{key:'kind',label:headers[1],render:r=>labelKind(r.kind)},{key:'debit',label:headers[3],render:r=>money(split(r.amount)[0])},
         {key:'credit',label:headers[4],render:r=>money(split(r.amount)[1])},{key:'balance',label:headers[5],render:r=>money(r.balance)},

@@ -3,7 +3,8 @@ import { Check, ChevronDown, ChevronLeft, ChevronRight, Search, X } from 'lucide
 import { Button } from './ui';
 import { getMaster, listMasters } from '../features/masters/master-api';
 import type { MasterKind } from '../features/masters/master-model';
-import { getRegister, page, query, type Ref, type Register } from '../features/erp/api';
+import { getRegister, page, type Ref, type Register } from '../features/erp/api';
+import { apiQuery } from '../app/query-contract';
 
 export type PickerSource = MasterKind|Register;
 export type Option = Ref & {size?:string;sellingPrice?:string;kind?:'BANK'|'CASH'};
@@ -47,7 +48,7 @@ export function Picker({source,label,value,onChange,all=false,optional=false,dis
     const timeout=setTimeout(()=>{
       const searchValue=search.trim();
       const load=isMaster(source)?listMasters(source,{search:searchValue,status,sort:'name',direction:'asc',page:number,pageSize:20},abort.signal)
-        :page<Option>('/erp/registers/'+source+query({search:searchValue,status,page:number,pageSize:20}),abort.signal);
+        :page<Option>('/erp/registers/'+source+apiQuery('/erp/registers',{search:searchValue,status,page:number,pageSize:20}),abort.signal);
       void load.then(data=>{
         if(!abort.signal.aborted)setResult({key,rows:data.data,pages:data.meta.totalPages});
       }).catch(e=>{if(!abort.signal.aborted)setResult({key,rows:[],pages:0,error:e instanceof Error?e.message:'Could not search records.'});});

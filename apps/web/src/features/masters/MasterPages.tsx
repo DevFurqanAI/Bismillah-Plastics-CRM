@@ -9,8 +9,8 @@ import { Button,ConfirmDialog,Field,LoadingState,Notice,PageHeader,Panel,Status,
 import { DataTable,Pagination,type Column } from '../../components/DataTable';
 import { useAuth } from '../auth/AuthProvider';
 import { BusinessError,createMaster,getMaster,listMasters,setMasterStatus,updateMaster } from './master-api';
-import { draftFrom,draftPayload,formatPkr,labels,singular,validateDraft,type Draft,type ListQuery,type MasterKind,type MasterList,type MasterRecord } from './master-model';
-const errorText=(e:unknown)=>e instanceof Error?e.message:'Unexpected error.';
+import { draftFrom,draftPayload,formatPkr,labels,singular,validateDraft,type Draft,type ListQuery,type MasterKind,type MasterRecord } from './master-model';
+import { errorText,useLoad } from '../../app/data';
 const base=(kind:MasterKind)=>'/'+kind;
 const date=(s:string)=>new Date(s).toLocaleString('en-PK',{timeZone:'Asia/Karachi'});
 function useRights(kind:MasterKind){const {state}=useAuth();return {read:state.kind==='ready'&&state.session.access.permissions.includes(kind+'.read'),write:state.kind==='ready'&&state.session.access.permissions.includes(kind+'.write')};}
@@ -30,26 +30,22 @@ function MasterIndex({kind,canWrite}:{kind:MasterKind;canWrite:boolean}){
  const [values,apply]=useListState({search:'',status:'active',sort:'name',direction:'asc',page:1,pageSize:20});
  const q=readQuery(new URLSearchParams(Object.entries(values).map(([k,v])=>[k,String(v)])));
  const key=JSON.stringify(q);
- const [loaded,setLoaded]=useState<{key:string;data:MasterList}|null>(null);
- const result=loaded?.key===key?loaded.data:null;
- const [loading,setLoading]=useState(true),[error,setError]=useState(''),[attempt,setAttempt]=useState(0);
- useEffect(()=>{
-   const controller=new AbortController();
-   setLoading(true);setError('');setLoaded(null);
-   void listMasters(kind,q,controller.signal).then(data=>{if(!controller.signal.aborted){setLoaded({key,data});setLoading(false);}})
-     .catch(e=>{if(!controller.signal.aborted){setError(errorText(e));setLoading(false);}});
-   return()=>controller.abort();
- },[kind,key,attempt]);
+ const load=useLoad(s=>listMasters(kind,q,s),kind+'/'+key);
+ const result=load.data??null;
  useEffect(()=>{if(result&&result.meta.page>Math.max(1,result.meta.totalPages))apply({page:Math.max(1,result.meta.totalPages)});},[result]);
  const columns:Column<MasterRecord,ListQuery['sort']>[]=[{key:'name',label:'Name',sort:'name',render:r=>r.name},...(kind==='products'?[{key:'size',label:'Size',render:(r:MasterRecord)=>r.size||'—'},{key:'sellingPrice',label:'Selling price',render:(r:MasterRecord)=>formatPkr(r.sellingPrice??'0')},{key:'stock',label:'Stock',render:(r:MasterRecord)=>r.stock?.quantity??0}]:[{key:'contact',label:'Contact',render:(r:MasterRecord)=>r.contactName||'—'},{key:'phone',label:'Phone',render:(r:MasterRecord)=>r.phone||'—'},{key:'city',label:'City',render:(r:MasterRecord)=>r.city||'—'}]),{key:'status',label:'Status',render:r=><Status tone={r.isActive?'success':'neutral'}>{r.isActive?'Active':'Inactive'}</Status>},{key:'updatedAt',label:'Updated',sort:'updatedAt',render:r=>date(r.updatedAt)},...(canWrite?[{key:'actions',label:'Actions',render:(r:MasterRecord)=><ActionLink size="sm" variant="ghost" to={`${base(kind)}/${r.id}/edit`} record={r.id} aria-label={'Edit '+r.name}><Pencil size={15}/> Edit</ActionLink>}]:[])];
- return <section><PageHeader title={labels[kind]} description={kind==='products'?'Manage products, prices and stock thresholds.':'Manage contact details and business records.'} actions={canWrite&&<ActionLink variant="primary" to={base(kind)+'/new'}>+ Add {singular[kind].toLowerCase()}</ActionLink>}/><Panel><FilterBar active={!!q.search||q.status!=='active'||q.sort!=='name'||q.direction!=='asc'} onClear={()=>apply({search:'',status:'active',sort:'name',direction:'asc',page:1})}><SearchInput label="Search" value={q.search} placeholder={kind==='products'?'Search products…':'Search name, contact or city…'} onChange={search=>apply({search,page:1})}/><label className="ui-field">Status<select value={q.status} onChange={e=>apply({status:e.target.value as ListQuery['status'],page:1})}><option value="active">Active</option><option value="inactive">Inactive</option><option value="all">All records</option></select></label></FilterBar><DataTable rowHref={r=>base(kind)+'/'+r.id} columns={columns} rows={result?.data??[]} loading={loading} error={error} retry={()=>setAttempt(n=>n+1)} sort={q.sort} direction={q.direction} onSort={sort=>apply({sort,direction:q.sort===sort&&q.direction==='asc'?'desc':'asc',page:1})}/>{result&&<Pagination {...result.meta} disabled={loading} onPage={page=>apply({page})} onPageSize={pageSize=>apply({pageSize,page:1})}/>}</Panel></section>;
+ return <section><PageHeader title={labels[kind]} description={kind==='products'?'Manage products, prices and stock thresholds.':'Manage contact details and business records.'} actions={canWrite&&<ActionLink variant="primary" to={base(kind)+'/new'}>+ Add {singular[kind].toLowerCase()}</ActionLink>}/><Panel><FilterBar active={!!q.search||q.status!=='active'||q.sort!=='name'||q.direction!=='asc'} onClear={()=>apply({search:'',status:'active',sort:'name',direction:'asc',page:1})}><SearchInput label="Search" value={q.search} placeholder={kind==='products'?'Search products…':'Search name, contact or city…'} onChange={search=>apply({search,page:1})}/><label className="ui-field">Status<select value={q.status} onChange={e=>apply({status:e.target.value as ListQuery['status'],page:1})}><option value="active">Active</option><option value="inactive">Inactive</option><option value="all">All records</option></select></label></FilterBar><DataTable rowHref={r=>base(kind)+'/'+r.id} columns={columns} rows={result?.data??[]} loading={load.loading} error={load.error} retry={load.retry} sort={q.sort} direction={q.direction} onSort={sort=>apply({sort,direction:q.sort===sort&&q.direction==='asc'?'desc':'asc',page:1})} filtered={!!q.search||q.status!=='active'} emptyTitle={'No '+labels[kind].toLowerCase()+' yet'} emptyDescription={'Add your first '+singular[kind].toLowerCase()+' to use it on invoices, bills and reports.'} emptyAction={canWrite&&<ActionLink variant="primary" to={base(kind)+'/new'}>Add {singular[kind].toLowerCase()}</ActionLink>}/>{result&&<Pagination {...result.meta} disabled={load.loading} onPage={page=>apply({page})} onPageSize={pageSize=>apply({pageSize,page:1})}/>}</Panel></section>;
 }
 function LoadedMaster({kind,id,edit,canWrite}:{kind:MasterKind;id:string;edit:boolean;canWrite:boolean}){
- const [row,setRow]=useState<MasterRecord|null>(null);const [error,setError]=useState('');const [attempt,setAttempt]=useState(0);
- useEffect(()=>{const controller=new AbortController();setRow(null);setError('');void getMaster(kind,id,controller.signal).then(r=>{if(!controller.signal.aborted)setRow(r);}).catch(e=>{if(!controller.signal.aborted)setError(errorText(e));});return()=>controller.abort();},[kind,id,attempt]);
- if(error)return <Panel><Notice tone="danger">{error}</Notice><div className="record-actions"><Button onClick={()=>setAttempt(n=>n+1)}>Retry</Button><BackButton to={base(kind)}/></div></Panel>;
+ const load=useLoad(s=>getMaster(kind,id,s),kind+'/'+id);
+ // The detail view writes back the record it just activated or deactivated, so
+ // it needs an override on top of what was fetched. The parent keys this
+ // component on kind+id+mode, so the override cannot outlive its record.
+ const [override,setOverride]=useState<MasterRecord|null>(null);
+ const row=override??load.data??null;
+ if(load.error!==undefined)return <Panel><Notice tone="danger">{load.error}</Notice><div className="record-actions"><Button onClick={load.retry}>Retry</Button><BackButton to={base(kind)}/></div></Panel>;
  if(!row)return <Panel><LoadingState/></Panel>;
- return edit?<MasterForm key={row.id+row.revision} kind={kind} row={row}/>:<MasterDetail kind={kind} row={row} canWrite={canWrite} setRow={setRow}/>;
+ return edit?<MasterForm key={row.id+row.revision} kind={kind} row={row}/>:<MasterDetail kind={kind} row={row} canWrite={canWrite} setRow={setOverride}/>;
 }
 function MasterForm({kind,row}:{kind:MasterKind;row?:MasterRecord}){
  const navigate=useRecordNavigate();const [draft,setDraft]=useState(()=>draftFrom(row));const [errors,setErrors]=useState<Record<string,string>>({});const [message,setMessage]=useState('');const [busy,setBusy]=useState(false);const [uncertain,setUncertain]=useState(false);const lock=useRef(false);const mounted=useRef(true);

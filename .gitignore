@@ -1,19 +1,44 @@
+# Dependencies
 node_modules/
+
+# Build output
 dist/
+apps/mobile/build/
+apps/api/src/generated/prisma/
+*.tsbuildinfo
+*.apk
+*.aab
+
+# Tests
 coverage/
+
+# Environment and secrets
 .env
 .env.*
 !.env.example
-*.log
-*.tsbuildinfo
-.DS_Store
-Thumbs.db
-backups/
-*.dump
 *.pem
 *.key
-
-apps/api/src/generated/prisma/
-
-# Private one-time account recovery exports
+*.jks
+*.keystore
+key.properties
 bismillah-recovery-codes*.txt
+
+# Database backups
+backups/
+*.dump
+
+# Logs
+*.log
+
+# Editors
+.vscode/
+.idea/
+*.iml
+
+# Operating system
+.DS_Store
+Thumbs.db
+
+# Documentation
+*.md
+!README.md

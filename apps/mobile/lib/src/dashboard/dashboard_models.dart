@@ -1,0 +1,222 @@
+import 'package:decimal/decimal.dart';
+
+import '../common/business_date.dart';
+import '../common/money.dart';
+
+/// Profit and loss for the selected range.
+///
+/// [cogs], [gross] and [net] are nullable by design: when any sold line lacks a
+/// recorded unit cost the server returns null rather than a misleading figure.
+/// Render that as "unavailable", never as zero.
+class FinancialSummary {
+  const FinancialSummary({
+    required this.sales,
+    required this.returns,
+    required this.discounts,
+    required this.purchases,
+    required this.expenses,
+    required this.cogs,
+    required this.gross,
+    required this.net,
+  });
+
+  final Decimal sales;
+  final Decimal returns;
+  final Decimal discounts;
+  final Decimal purchases;
+  final Decimal expenses;
+  final Decimal? cogs;
+  final Decimal? gross;
+  final Decimal? net;
+
+  /// True when cost data is missing, so profit cannot be stated honestly.
+  bool get profitUnavailable => net == null;
+
+  factory FinancialSummary.fromJson(Map<String, dynamic> json) =>
+      FinancialSummary(
+        sales: Money.parse(json['sales'] as String?),
+        returns: Money.parse(json['returns'] as String?),
+        discounts: Money.parse(json['discounts'] as String?),
+        purchases: Money.parse(json['purchases'] as String?),
+        expenses: Money.parse(json['expenses'] as String?),
+        cogs: Money.parseNullable(json['cogs'] as String?),
+        gross: Money.parseNullable(json['gross'] as String?),
+        net: Money.parseNullable(json['net'] as String?),
+      );
+}
+
+/// Balances as they stand now. Not affected by the selected date range.
+class PositionSummary {
+  const PositionSummary({
+    required this.receivable,
+    required this.payable,
+    required this.customerCredits,
+    required this.supplierAdvances,
+    required this.cash,
+    required this.bank,
+    required this.invoiceCount,
+    required this.billCount,
+  });
+
+  final Decimal receivable;
+  final Decimal payable;
+  final Decimal customerCredits;
+  final Decimal supplierAdvances;
+  final Decimal cash;
+  final Decimal bank;
+
+  /// Posted invoices not yet settled in full.
+  final int invoiceCount;
+
+  /// Posted purchase bills not yet settled in full.
+  final int billCount;
+
+  factory PositionSummary.fromJson(Map<String, dynamic> json) =>
+      PositionSummary(
+        receivable: Money.parse(json['receivable'] as String?),
+        payable: Money.parse(json['payable'] as String?),
+        customerCredits: Money.parse(json['customerCredits'] as String?),
+        supplierAdvances: Money.parse(json['supplierAdvances'] as String?),
+        cash: Money.parse(json['cash'] as String?),
+        bank: Money.parse(json['bank'] as String?),
+        invoiceCount: json['invoiceCount'] as int? ?? 0,
+        billCount: json['billCount'] as int? ?? 0,
+      );
+}
+
+class StockSummary {
+  const StockSummary({
+    required this.quantity,
+    required this.tracked,
+    required this.low,
+    required this.valuation,
+  });
+
+  final int quantity;
+  final int tracked;
+  final int low;
+
+  /// Null when an in-stock product has no cost price recorded.
+  final Decimal? valuation;
+
+  factory StockSummary.fromJson(Map<String, dynamic> json) => StockSummary(
+    // Returned as a string from SQL aggregation, not a number.
+    quantity: int.tryParse('${json['quantity'] ?? 0}') ?? 0,
+    tracked: json['tracked'] as int? ?? 0,
+    low: json['low'] as int? ?? 0,
+    valuation: Money.parseNullable(json['valuation'] as String?),
+  );
+}
+
+class LowStockItem {
+  const LowStockItem({
+    required this.id,
+    required this.name,
+    required this.quantity,
+    required this.threshold,
+  });
+
+  final String id;
+  final String name;
+  final int quantity;
+  final int threshold;
+
+  factory LowStockItem.fromJson(Map<String, dynamic> json) => LowStockItem(
+    id: json['id'] as String? ?? '',
+    name: json['name'] as String? ?? '',
+    quantity: json['quantity'] as int? ?? 0,
+    threshold: json['threshold'] as int? ?? 0,
+  );
+}
+
+/// One day of activity for the trend chart.
+class TrendPoint {
+  const TrendPoint({
+    required this.date,
+    required this.sales,
+    required this.purchases,
+    required this.expenses,
+    required this.production,
+  });
+
+  final String date;
+  final Decimal sales;
+  final Decimal purchases;
+  final Decimal expenses;
+  final int production;
+
+  factory TrendPoint.fromJson(Map<String, dynamic> json) => TrendPoint(
+    date: BusinessDate.parse(json['date'] as String?),
+    sales: Money.parse(json['sales'] as String?),
+    purchases: Money.parse(json['purchases'] as String?),
+    expenses: Money.parse(json['expenses'] as String?),
+    production: int.tryParse('${json['production'] ?? 0}') ?? 0,
+  );
+}
+
+/// A labelled amount, used for the expense and cash-flow breakdowns.
+class LabelledAmount {
+  const LabelledAmount({required this.label, required this.amount});
+
+  final String label;
+  final Decimal amount;
+
+  factory LabelledAmount.fromJson(Map<String, dynamic> json) => LabelledAmount(
+    label: json['label'] as String? ?? '',
+    amount: Money.parse(json['amount'] as String?),
+  );
+}
+
+/// The whole GET /erp/reports/summary payload.
+class DashboardSummary {
+  const DashboardSummary({
+    required this.financial,
+    required this.positions,
+    required this.stock,
+    required this.lowStock,
+    required this.trend,
+    required this.expenses,
+    required this.cashFlow,
+  });
+
+  final FinancialSummary financial;
+  final PositionSummary positions;
+  final StockSummary stock;
+  final List<LowStockItem> lowStock;
+  final List<TrendPoint> trend;
+  final List<LabelledAmount> expenses;
+  final List<LabelledAmount> cashFlow;
+
+  /// True when the business has no activity at all, so the UI can show an
+  /// honest empty state instead of a grid of zeroes.
+  bool get isEmpty =>
+      trend.isEmpty &&
+      financial.sales == Decimal.zero &&
+      financial.purchases == Decimal.zero &&
+      positions.invoiceCount == 0 &&
+      positions.billCount == 0;
+
+  factory DashboardSummary.fromJson(Map<String, dynamic> json) {
+    List<T> list<T>(String key, T Function(Map<String, dynamic>) parse) {
+      final raw = json[key];
+      if (raw is! List) return const [];
+      return raw
+          .whereType<Map>()
+          .map((row) => parse(row.cast<String, dynamic>()))
+          .toList();
+    }
+
+    Map<String, dynamic> section(String key) =>
+        (json[key] as Map?)?.cast<String, dynamic>() ?? const {};
+
+    return DashboardSummary(
+      financial: FinancialSummary.fromJson(section('financial')),
+      positions: PositionSummary.fromJson(section('positions')),
+      stock: StockSummary.fromJson(section('stock')),
+      lowStock: list('lowStock', LowStockItem.fromJson),
+      trend: list('trend', TrendPoint.fromJson),
+      expenses: list('expenses', LabelledAmount.fromJson),
+      cashFlow: list('cashFlow', LabelledAmount.fromJson),
+    );
+  }
+}

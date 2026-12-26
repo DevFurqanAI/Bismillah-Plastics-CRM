@@ -27,19 +27,27 @@ export function FilterBar({children,active,onClear}:{children:ReactNode;active?:
 }
 export function DateFilter({from,to,onChange}:{from:string;to:string;onChange:(from:string,to:string)=>void}) {
   const today=todayKarachi();
-  const date=new Date(today+'T00:00:00Z');
-  date.setUTCDate(date.getUTCDate()-6);
-  const week=date.toISOString().slice(0,10);
+  // Calendar periods throughout: a rolling seven-day window sat oddly beside
+  // "This month", and the mobile app uses calendar weeks, so the two clients
+  // now mean the same thing by each preset.
+  const start=new Date(today+'T00:00:00Z');
+  const weekday=(start.getUTCDay()+6)%7; // Monday = 0
+  start.setUTCDate(start.getUTCDate()-weekday);
+  const week=start.toISOString().slice(0,10);
   const month=today.slice(0,7)+'-01';
-  const preset=from===today&&to===today?'today':from===week&&to===today?'week':from===month&&to===today?'month':from||to?'custom':'';
+  const year=today.slice(0,4)+'-01-01';
+  const preset=from===today&&to===today?'today':from===week&&to===today?'week':from===month&&to===today?'month'
+    :from===year&&to===today?'year':from||to?'custom':'';
   return <div className="date-filter">
     <label className="ui-field">Date range<select value={preset} onChange={e=>{
       const option=e.target.value;
       if(option==='today')onChange(today,today);
       if(option==='week')onChange(week,today);
       if(option==='month')onChange(month,today);
+      if(option==='year')onChange(year,today);
       if(!option)onChange('','');
-    }}><option value="">All dates</option><option value="today">Today</option><option value="week">Last 7 days</option><option value="month">This month</option>
+    }}><option value="">All dates</option><option value="today">Today</option><option value="week">This week</option><option value="month">This month</option>
+      <option value="year">This year</option>
       {preset==='custom'&&<option value="custom">Custom range</option>}
     </select></label>
     <Field label="From" type="date" max={to||today} value={from} onChange={e=>onChange(e.target.value,to&&to<e.target.value?'':to)}/>

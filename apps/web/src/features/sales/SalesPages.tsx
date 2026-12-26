@@ -3,9 +3,10 @@ import { DateFilter,FilterBar,SearchInput } from '../../components/Filters';
 import { ActionLink,useRecordNavigate } from '../../app/record-navigation';
 import { useState } from 'react';
 import { useParams } from 'react-router';
-import { Button, Field, Notice, PageHeader, Panel, Status } from '../../components/ui';
+import { Button, Field, PageHeader, Panel, Status } from '../../components/ui';
 import { DocumentForm, IssueForm, ReversalForm } from '../erp/document-form';
 import { resource } from '../erp/api';
+import { businessDate, documentSort, listStatus, recordId, sortDirection } from '../../app/query-contract';
 import { Back, DateField, Document, Notes, Pager, Picker, PrintButton, Result, SaveStatus, Table, isoDay,
   labelKind, money, useLoad, useSave } from '../erp/shared';
 import * as api from './sales-api';
@@ -33,11 +34,13 @@ export function SalesPage({mode}: {mode:'invoices'|'new'|'invoice'|'prices'|'sto
 }
 
 function SalesList({receipts}: {receipts:boolean}) {
-  const [{party:customer,from,to,page,size,sort:column,direction},set]=useListState({party:'',from:'',to:'',page:1,size:20,sort:'date',direction:'desc'});
+  const [{party:customer,from,to,page,size,sort:column,direction},set]=useListState({party:'',from:'',to:'',page:1,size:20,sort:'date',direction:'desc'},
+    {party:recordId,from:businessDate,to:businessDate,sort:documentSort,direction:sortDirection});
   const sort={sort:['number','date','amount'].includes(column)?column:'date',direction:direction==='asc'?'asc' as const:'desc' as const};
   const onSort=(sortColumn:string)=>set({sort:sortColumn,direction:sortColumn===sort.sort&&sort.direction==='desc'?'asc':'desc',page:1});
   const key=JSON.stringify([receipts,customer,from,to,page,size,sort]);
   const change=(number:number,pageSize:number)=>set({page:number,size:pageSize});
+  const filtered=!!(customer||from||to);
   return <section><PageHeader title={receipts?'Invoice receipts':'Sales invoices'} actions={receipts
     ? <ActionLink variant="primary" to="/customer-payments">Customer payments</ActionLink>
     : <><ActionLink to="/sales/prices">Customer prices</ActionLink><ActionLink variant="primary" to="/sales/new">New invoice</ActionLink></>}/>
@@ -45,16 +48,17 @@ function SalesList({receipts}: {receipts:boolean}) {
       <Picker source="customers" label="Customer filter" value={customer} onChange={party=>set({party,page:1})} all optional/>
       <DateFilter from={from} to={to} onChange={(from,to)=>set({from,to,page:1})}/>
     </FilterBar>
-    {receipts?<ReceiptRows args={[page,size,customer,from,to]} keyValue={key} change={change} sort={sort} onSort={onSort}/>
-      :<InvoiceRows args={[page,size,customer,from,to]} keyValue={key} change={change} sort={sort} onSort={onSort}/>}
+    {receipts?<ReceiptRows args={[page,size,customer,from,to]} keyValue={key} filtered={filtered} change={change} sort={sort} onSort={onSort}/>
+      :<InvoiceRows args={[page,size,customer,from,to]} keyValue={key} filtered={filtered} change={change} sort={sort} onSort={onSort}/>}
     </Panel>
   </section>;
 }
 type ListArgs = [number,number,string,string,string];
-type SalesRowsProps={args:ListArgs;keyValue:string;change:(page:number,size:number)=>void;sort:{sort:string;direction:'asc'|'desc'};onSort:(column:string)=>void};
-function ReceiptRows({args,keyValue,change,sort,onSort}: SalesRowsProps) {
+type SalesRowsProps={args:ListArgs;keyValue:string;filtered:boolean;change:(page:number,size:number)=>void;sort:{sort:string;direction:'asc'|'desc'};onSort:(column:string)=>void};
+function ReceiptRows({args,keyValue,filtered,change,sort,onSort}: SalesRowsProps) {
   const load=useLoad(s=>api.listReceipts(...args,s,sort),keyValue);
-  return <Result load={load}>{result=><><Table rows={result.data} rowHref={r=>'/sales/receipts/'+r.id} sort={sort.sort} direction={sort.direction} onSort={onSort} columns={[
+  return <Result load={load}>{result=><><Table rows={result.data} rowHref={r=>'/sales/receipts/'+r.id} sort={sort.sort} direction={sort.direction} onSort={onSort}
+    filtered={filtered} emptyTitle="No receipts yet" emptyDescription="Receipts appear here once a payment is recorded against an invoice." columns={[
     {key:'ref',label:'Receipt',sort:'number',render:r=>'REC-'+r.number},
     {key:'party',label:'Customer',render:r=>r.invoice?.customerName},
     {key:'date',label:'Date',sort:'date',render:r=>isoDay(r.date)},
@@ -63,9 +67,11 @@ function ReceiptRows({args,keyValue,change,sort,onSort}: SalesRowsProps) {
     {key:'status',label:'Status',render:r=><Status tone={r.reversedOn?'warning':'success'}>{r.reversedOn?'Reversed':'Recorded'}</Status>},
   ]}/><Pager meta={result.meta} change={change}/></>}</Result>;
 }
-function InvoiceRows({args,keyValue,change,sort,onSort}: SalesRowsProps) {
+function InvoiceRows({args,keyValue,filtered,change,sort,onSort}: SalesRowsProps) {
   const load=useLoad(s=>api.listInvoices(...args,s,sort),keyValue);
-  return <Result load={load}>{result=><><Table rows={result.data} rowHref={r=>'/sales/invoices/'+r.id} sort={sort.sort} direction={sort.direction} onSort={onSort} columns={[
+  return <Result load={load}>{result=><><Table rows={result.data} rowHref={r=>'/sales/invoices/'+r.id} sort={sort.sort} direction={sort.direction} onSort={onSort}
+    filtered={filtered} emptyTitle="No invoices yet" emptyDescription="Issue your first sales invoice to start tracking receivables."
+    emptyAction={<ActionLink variant="primary" to="/sales/new">New invoice</ActionLink>} columns={[
     {key:'ref',label:'Invoice',sort:'number',render:r=>'INV-'+r.number},
     {key:'party',label:'Customer',render:r=>r.customerName}, {key:'date',label:'Date',sort:'date',render:r=>isoDay(r.date)},
     {key:'status',label:'Status',render:r=><Status tone={saleStatus(r)==='Paid'?'success':(r.state==='CANCELLED'||r.reversal)?'warning':'neutral'}>{saleStatus(r)}</Status>},
@@ -99,17 +105,18 @@ function InvoiceDetail({id}: {id:string}) {
         {key:'date',label:'Date',render:r=>isoDay(r.date)},{key:'amount',label:'Amount',render:r=>money(r.amount)},
         {key:'account',label:'Account',render:r=>r.account?.name??r.method},{key:'status',label:'Status',render:r=>r.reversedOn?'Reversed':'Recorded'},
       ]}/></Panel>}
-      {row.state==='DRAFT'&&<IssueForm verb="Issue invoice" post={body=>resource('/sales/invoices/'+id+'/issue','POST',body)} done={load.retry}/>}
+      {row.state==='DRAFT'&&<IssueForm verb="Issue invoice" saved="Invoice issued." post={body=>resource('/sales/invoices/'+id+'/issue','POST',body)} done={load.retry}/>}
       {row.state==='POSTED'&&!row.reversal&&cents(row.received)<cents(row.total)&&<ReceiptForm invoice={row} done={load.retry}/>}
       {!row.reversal&&row.state!=='CANCELLED'&&cents(row.received)===0n&&<ReversalForm label={row.state==='DRAFT'?'Cancel draft':'Cancel invoice and return stock'}
-        post={body=>resource('/sales/invoices/'+id+'/cancel','POST',body)} done={load.retry}/>}
+        saved={row.state==='DRAFT'?'Draft cancelled.':'Invoice cancelled and stock returned.'} post={body=>resource('/sales/invoices/'+id+'/cancel','POST',body)} done={load.retry}/>}
     </>}</Result>
   </section>;
 }
 function ReceiptForm({invoice,done}: {invoice:api.Invoice;done:()=>void}) {
   const [date,setDate]=useState(todayKarachi),[amount,setAmount]=useState(''),[account,setAccount]=useState(''),[notes,setNotes]=useState(''),[reference,setReference]=useState('');
-  const state=useSave(api.postReceipt,done);
-  return <Panel title="Record invoice payment"><form onSubmit={e=>{e.preventDefault();void state.save(()=>({
+  const state=useSave(api.postReceipt,done,true,'Payment recorded.');
+  const dirty=Boolean(amount||account||notes||reference)||date!==todayKarachi();
+  return <Panel title="Record invoice payment"><form data-unsaved={dirty||undefined} onSubmit={e=>{e.preventDefault();void state.save(()=>({
     requestId:crypto.randomUUID(),invoiceId:invoice.id,date,amount:decimal(cents(amount)),accountId:account,notes,reference,
   }));}}>
     <fieldset className="form-grid" disabled={state.locked}>
@@ -131,23 +138,26 @@ function ReceiptDetail({id}: {id:string}) {
         <div><dt>Account</dt><dd>{r.account?.name??r.method}</dd></div><div><dt>Reference</dt><dd>{r.reference||'—'}</dd></div>
         {r.reversedOn&&<div><dt>Reversed</dt><dd>{isoDay(r.reversedOn)} · {r.reversalReason}</dd></div>}
       </dl>{r.notes&&<p>{r.notes}</p>}
-    </Document>{r.accountId&&!r.reversedOn&&<ReversalForm label="Reverse receipt" post={body=>resource('/sales/receipts/'+id+'/reverse','POST',body)} done={load.retry}/>}</>}</Result>
+    </Document>{r.accountId&&!r.reversedOn&&<ReversalForm label="Reverse receipt" saved="Receipt reversed." post={body=>resource('/sales/receipts/'+id+'/reverse','POST',body)} done={load.retry}/>}</>}</Result>
   </section>;
 }
 
 function Inventory() {
-  const [{page,size,search,status,direction},set]=useListState({page:1,size:20,search:'',status:'all',direction:'asc'});
+  const [{page,size,search,status,direction},set]=useListState({page:1,size:20,search:'',status:'active',direction:'asc'},
+    {status:listStatus,direction:sortDirection});
   const filters={search,status:['active','inactive'].includes(status)?status:'all',direction:direction==='desc'?'desc' as const:'asc' as const};
   const load=useLoad(s=>api.listStocks(page,size,s,filters),JSON.stringify([page,size,filters]));
   return <section><PageHeader title="Inventory" actions={<>
     <ActionLink to="/stock-adjustments">Adjustments</ActionLink><ActionLink to="/damaged-stock">Damaged stock</ActionLink>
     <ActionLink variant="primary" to="/finished-stock/opening">Opening stock</ActionLink>
-  </>}/><Panel><FilterBar active={!!search||status!=='all'} onClear={()=>set({search:'',status:'all',page:1})}>
+  </>}/><Panel><FilterBar active={!!search||status!=='active'} onClear={()=>set({search:'',status:'active',page:1})}>
     <SearchInput label="Search products" value={search} onChange={search=>set({search,page:1})}/>
     <label className="ui-field">Status<select value={status} onChange={e=>set({status:e.target.value,page:1})}>
-      <option value="all">All records</option><option value="active">Active</option><option value="inactive">Inactive</option>
+      <option value="active">Active</option><option value="inactive">Inactive</option><option value="all">All records</option>
     </select></label>
-  </FilterBar><Result load={load}>{result=><><Table rows={result.data} rowHref={r=>'/products/'+r.id} sort="name" direction={filters.direction} onSort={()=>set({direction:filters.direction==='asc'?'desc':'asc',page:1})} columns={[
+  </FilterBar><Result load={load}>{result=><><Table rows={result.data} rowHref={r=>'/products/'+r.id} sort="name" direction={filters.direction} onSort={()=>set({direction:filters.direction==='asc'?'desc':'asc',page:1})}
+    filtered={!!search||status!=='active'} emptyTitle="No products yet" emptyDescription="Inventory follows the product list. Add a product to begin tracking stock."
+    emptyAction={<ActionLink variant="primary" to="/products/new">Add product</ActionLink>} columns={[
     {key:'product',label:'Product',sort:'name',render:r=>r.name},
     {key:'quantity',label:'On hand',render:r=>r.stock?.quantity??0},
     {key:'threshold',label:'Low-stock threshold',render:r=>r.lowStockThreshold??'—'},
@@ -160,8 +170,9 @@ function Inventory() {
 function Opening() {
   const navigate=useRecordNavigate();
   const [product,setProduct]=useState(''),[amount,setAmount]=useState(''),[date,setDate]=useState(todayKarachi),[notes,setNotes]=useState('');
-  const state=useSave(api.postOpening,r=>navigate('/finished-stock/'+r.productId+'/movements',{replace:true}));
-  return <section><PageHeader title="Record opening stock" actions={<Back to="/finished-stock"/>}/><Panel><form onSubmit={e=>{e.preventDefault();
+  const state=useSave(api.postOpening,r=>navigate('/finished-stock/'+r.productId+'/movements',{replace:true}),true,'Opening stock recorded.');
+  const dirty=Boolean(product||amount||notes)||date!==todayKarachi();
+  return <section><PageHeader title="Record opening stock" actions={<Back to="/finished-stock"/>}/><Panel><form data-unsaved={dirty||undefined} onSubmit={e=>{e.preventDefault();
     void state.save(()=>({requestId:crypto.randomUUID(),productId:product,quantity:quantity(amount),date,notes}));}}>
     <fieldset className="form-grid" disabled={state.locked}><Picker source="products" label="Product" value={product} onChange={setProduct}/>
       <DateField value={date} onChange={setDate}/><Field label="Quantity counted" inputMode="numeric" required value={amount} onChange={e=>setAmount(e.target.value)}/>
@@ -174,7 +185,8 @@ function Movements({id}: {id:string}) {
   const [{page,size},set]=useListState({page:1,size:20});
   const load=useLoad(s=>api.listMovements(id,page,size,s),id+'/'+page+'/'+size);
   return <section><PageHeader title="Stock movements" actions={<Back to="/finished-stock" label="Inventory"/>}/><Panel><Result load={load}>{result=><>
-    <Table rows={result.data} rowHref={r=>r.invoiceId?'/sales/invoices/'+r.invoiceId:r.transactionId?'/transactions/'+r.transactionId:undefined} rowLabel={r=>labelKind(r.kind)+' on '+isoDay(r.date)} columns={[
+    <Table rows={result.data} rowHref={r=>r.invoiceId?'/sales/invoices/'+r.invoiceId:r.transactionId?'/transactions/'+r.transactionId:undefined} rowLabel={r=>labelKind(r.kind)+' on '+isoDay(r.date)}
+      emptyTitle="No stock movements" emptyDescription="Production, sales, adjustments and damage for this product will be listed here." columns={[
       {key:'date',label:'Date',render:r=>isoDay(r.date)}, {key:'kind',label:'Movement',render:r=>labelKind(r.kind)},
       {key:'qty',label:'Quantity',render:r=>r.cansPerBundle?`${r.quantity} bundles × ${r.cansPerBundle}`:r.quantity},
       {key:'ref',label:'Source',render:r=>r.invoiceId?'Invoice':r.transactionId?'Transaction':'Opening stock'},
@@ -183,7 +195,7 @@ function Movements({id}: {id:string}) {
 }
 
 function Prices() {
-  const [{customer,product},set]=useListState({customer:'',product:'',pricePage:1});
+  const [{customer,product},set]=useListState({customer:'',product:'',pricePage:1},{customer:recordId,product:recordId});
   const setCustomer=(customer:string)=>set({customer,pricePage:1});
   const setProduct=(product:string)=>set({product});
   return <section><PageHeader title="Customer prices" actions={<Back to="/sales" label="Invoices"/>}/>
@@ -193,25 +205,25 @@ function Prices() {
   </section>;
 }
 function CurrentPrices({customer,product}: {customer:string;product:string}) {
-  const [{pricePage:page},set]=useListState({pricePage:1});
-  const setPage=(pricePage:number)=>set({pricePage});
-  const load=useLoad(s=>api.listPrices(customer,page,s),customer+'/'+page);
-  return <><Panel title="Rates per unit"><Result load={load}>{r=><><Table rows={r.data.map(p=>({...p,id:p.productId}))} columns={[
+  const [{pricePage:page,priceSize:size},set]=useListState({pricePage:1,priceSize:20});
+  const load=useLoad(s=>api.listPrices(customer,page,s,size),[customer,page,size].join('/'));
+  return <><Panel title="Rates per unit"><Result load={load}>{r=><><Table rows={r.data.map(p=>({...p,id:p.productId}))}
+    emptyTitle="No agreed prices" emptyDescription="This customer is invoiced at each product’s standard selling price until a rate is set here." columns={[
     {key:'name',label:'Product',render:p=>p.product.name},{key:'price',label:'Rate',render:p=>money(p.rate)},
-  ]}/><div className="form-actions"><Button variant="secondary" disabled={page===1} onClick={()=>setPage(page-1)}>Previous</Button>
-    <Button variant="secondary" disabled={page>=r.meta.totalPages} onClick={()=>setPage(page+1)}>Next</Button></div></>}</Result></Panel>
+  ]}/><Pager meta={r.meta} change={(pricePage,priceSize)=>set({pricePage,priceSize})}/></>}</Result></Panel>
     {product&&<PriceEditor key={customer+product} customer={customer} product={product} done={load.retry}/>}</>;
 }
 function PriceEditor({customer,product,done}: {customer:string;product:string;done:()=>void}) {
   const load=useLoad(s=>api.getPrice(customer,product,s),customer+product);
   const [rate,setRate]=useState('');
-  const [saved,setSaved]=useState(false);
-  const state=useSave(api.savePrice,()=>{setSaved(true);setRate('');load.retry();done();},false);
-  return <Panel title="Set customer price"><Result load={load}>{price=><form onSubmit={e=>{e.preventDefault();void state.save(()=>
+  // The global toast is the only confirmation; a local success notice beside it
+  // said the same thing twice.
+  const state=useSave(api.savePrice,()=>{setRate('');load.retry();done();},false,'Price saved.');
+  return <Panel title="Set customer price"><Result load={load}>{price=><form data-unsaved={rate!==''||undefined} onSubmit={e=>{e.preventDefault();void state.save(()=>
     ({customerId:customer,productId:product,rate:decimal(cents(rate)),expectedRevision:price?.revision??0}));}}>
     {price&&<p>Current rate {money(price.rate)}</p>}
-    <Field label="Unit price (PKR)" value={rate} required inputMode="decimal" onChange={e=>{setRate(e.target.value);setSaved(false);}}/>
-    {saved&&<Notice tone="success">Price saved.</Notice>}<SaveStatus state={state}/>
+    <Field label="Unit price (PKR)" value={rate} required inputMode="decimal" onChange={e=>setRate(e.target.value)}/>
+    <SaveStatus state={state}/>
     <div className="form-actions"><Button type="submit" disabled={state.locked}>Save price</Button></div>
   </form>}</Result></Panel>;
 }

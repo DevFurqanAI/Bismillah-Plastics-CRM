@@ -2,14 +2,15 @@ import { BackButton } from '../../app/record-navigation';
 export { Picker } from '../../components/RecordPicker';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Printer, Download } from 'lucide-react';
-import { Button, EmptyState, Field, LoadingState, Notice, Panel, useNotification } from '../../components/ui';
+import { Button, Field, Notice, Panel, useNotification } from '../../components/ui';
 import { DataTable, Pagination, type Column, type RowDestination } from '../../components/DataTable';
 import { BusinessError } from '../masters/master-api';
 import { formatPkr } from '../masters/master-model';
 import { todayKarachi } from '../sales/sales-model';
 import { getSettings, type BusinessKind, type Meta } from './api';
 
-export const errorText = (e: unknown) => e instanceof Error ? e.message : 'Unexpected error.';
+import { errorText, useLoad, Result } from '../../app/data';
+export { errorText, useLoad, Result };
 export const isoDay = (s: string) => s.slice(0,10);
 export const money = (s: string | null | undefined) => s == null ? 'Unavailable' : formatPkr(s);
 export const kindLabels: Record<BusinessKind, string> = {
@@ -20,27 +21,10 @@ export const kindLabels: Record<BusinessKind, string> = {
 };
 export const labelKind = (kind: string) => kindLabels[kind as BusinessKind] ?? kind.toLowerCase().replaceAll('_', ' ').replace(/^./, c => c.toUpperCase());
 
-export function useLoad<T>(load: (signal: AbortSignal) => Promise<T>, key: string) {
-  const [state, setState] = useState<{key: string; data?: T; error?: string}>({key: ''});
-  const [attempt, setAttempt] = useState(0);
-  const version = JSON.stringify([key, attempt]);
-  useEffect(() => {
-    const controller = new AbortController();
-    void load(controller.signal).then(data => {
-      if (!controller.signal.aborted) setState({key: version, data});
-    }).catch(e => {if (!controller.signal.aborted) setState({key: version, error: errorText(e)});});
-    return () => controller.abort();
-  }, [version]);
-  return {data: state.key === version ? state.data : undefined, error: state.key === version ? state.error : undefined,
-    loading: state.key !== version, retry: () => setAttempt(n => n + 1)};
-}
-export function Result<T>({load, children}: {load: ReturnType<typeof useLoad<T>>; children: (data: T) => ReactNode}) {
-  if (load.loading) return <LoadingState/>;
-  if (load.error !== undefined) return <EmptyState error title="Couldn’t load this view" description={load.error} action={<Button variant="secondary" onClick={load.retry}>Try again</Button>}/>;
-  return load.data === undefined ? null : <>{children(load.data)}</>;
-}
-
-export function useSave<T>(submit: (body: object) => Promise<T>, done: (value: T) => void, idempotent = true) {
+/// `saved` is the confirmation the toast shows. It defaults to the generic
+/// wording, but callers should name what happened — "Changes saved." after
+/// reversing a bill tells nobody that the bill was reversed.
+export function useSave<T>(submit: (body: object) => Promise<T>, done: (value: T) => void, idempotent = true, saved = 'Changes saved.') {
   const notify=useNotification();
   const lock = useRef(false);
   const [frozen, freeze] = useState<object>();
@@ -65,7 +49,7 @@ export function useSave<T>(submit: (body: object) => Promise<T>, done: (value: T
       const result = await submit(body);
       freeze(undefined);
       done(result);
-      notify({text:'Changes saved.',tone:'success'});
+      notify({text:saved,tone:'success'});
     } catch (e) {
       setMessage(errorText(e));
       if (e instanceof BusinessError) {
@@ -86,10 +70,12 @@ export function SaveStatus({state}: {state: {message: string; fields: Record<str
     {state.frozen && !state.busy && <Notice tone="warning">{state.needsReload ? 'Save could not be confirmed. Check the record before submitting again.' : 'Save could not be confirmed. Retry the same submission with the button below.'}</Notice>}</>;
 }
 
-export function Table<T extends {id:string},S extends string=string>({columns,rows,rowHref,rowLabel,onRowOpen,sort,onSort,direction}:{
+export function Table<T extends {id:string},S extends string=string>({columns,rows,rowHref,rowLabel,onRowOpen,sort,onSort,direction,filtered,emptyTitle,emptyDescription,emptyAction}:{
   columns:Column<T,S>[];rows:T[];rowHref?:RowDestination<T>;rowLabel?:(row:T)=>string;onRowOpen?:(row:T)=>(()=>void)|undefined;sort?:string;onSort?:(key:S)=>void;direction?:'asc'|'desc';
+  filtered?:boolean;emptyTitle?:string;emptyDescription?:string;emptyAction?:ReactNode;
 }) {
-  return <DataTable columns={columns} rows={rows} rowHref={rowHref} rowLabel={rowLabel} onRowOpen={onRowOpen} sort={sort} onSort={onSort} direction={direction}/>;
+  return <DataTable columns={columns} rows={rows} rowHref={rowHref} rowLabel={rowLabel} onRowOpen={onRowOpen} sort={sort} onSort={onSort} direction={direction}
+    filtered={filtered} emptyTitle={emptyTitle} emptyDescription={emptyDescription} emptyAction={emptyAction}/>;
 }
 export function Pager({meta,change}:{meta:Meta;change:(page:number,size:number)=>void}) {
   const last=Math.max(1,meta.totalPages);

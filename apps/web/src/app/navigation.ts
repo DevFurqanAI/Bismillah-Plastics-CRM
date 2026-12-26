@@ -34,3 +34,10 @@ export function pageLabel(path:string, access:{role:string;permissions:readonly 
   return Object.entries(labels).find(([key])=>path===key||path.startsWith(key+'/'))?.[1]
     ?? navigation(access).find(item=>item.path===path||item.path!=='/'&&path.startsWith(item.path+'/'))?.label ?? 'Page';
 }
+/// The owning module for a path, when the current page sits below it. Lets the
+/// breadcrumb offer a route back to the list from a record, instead of showing
+/// the module as inert text.
+export function parentPage(path:string, access:{role:string;permissions:readonly string[]}) {
+  const owner=navigation(access).find(item=>item.path!=='/'&&path.startsWith(item.path+'/'));
+  return owner&&owner.label!==pageLabel(path,access)?owner:undefined;
+}

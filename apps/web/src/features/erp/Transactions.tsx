@@ -5,7 +5,8 @@ import { useState } from 'react';
 import { useParams, useSearchParams } from 'react-router';
 import { Button, Field, Notice, PageHeader, Panel, Status } from '../../components/ui';
 import { cents, decimal, quantity, todayKarachi } from '../sales/sales-model';
-import { createTransaction, getTransaction, page, query, resource, type BusinessKind, type Transaction } from './api';
+import { createTransaction, getTransaction, page, resource, type BusinessKind, type Transaction } from './api';
+import { apiQuery, businessDate, documentSort, recordId, sortDirection } from '../../app/query-contract';
 import { DocumentForm, IssueForm, ReversalForm } from './document-form';
 import { Back, DateField, Document, Notes, Pager, Picker, PrintButton, Result, SaveStatus, Table, ExportButtons, exportRows, type ExportFormat, isoDay,
   kindLabels, money, useLoad, useSave } from './shared';
@@ -37,7 +38,8 @@ function transactionStatus(row: Transaction) {
 export function TransactionList({kind}: {kind:BusinessKind}) {
   const [{party,employee,product,category,search,from,to,page:number,size,min,max,sort,direction},set]=useListState({
     party:'',employee:'',product:'',category:'',search:'',from:'',to:'',page:1,size:20,min:'',max:'',sort:'date',direction:'desc',
-  });
+  },{party:recordId,employee:recordId,product:recordId,category:recordId,from:businessDate,to:businessDate,
+    sort:documentSort,direction:sortDirection});
   const [saving,setSaving]=useState(false);
   const [exportError,setExportError]=useState(false);
   const moneyRange=!inventoryTypes.has(kind);
@@ -48,7 +50,7 @@ export function TransactionList({kind}: {kind:BusinessKind}) {
     minAmount:moneyRange&&rangeValid&&validMoney(min)?min.replace(/^0+(?=\d)/,''):undefined,
     maxAmount:moneyRange&&rangeValid&&validMoney(max)?max.replace(/^0+(?=\d)/,''):undefined};
   const path='/erp/transactions';
-  const load=useLoad(s=>page<Transaction>(path+query({...filters,page:number,pageSize:size}),s),JSON.stringify([filters,number,size]));
+  const load=useLoad(s=>page<Transaction>(path+apiQuery('/erp/transactions',{...filters,page:number,pageSize:size}),s),JSON.stringify([filters,number,size]));
   const inventory=inventoryTypes.has(kind);
   const supplier=kind==='PURCHASE'||kind==='SUPPLIER_PAYMENT';
   const customer=kind==='CUSTOMER_PAYMENT';
@@ -59,7 +61,7 @@ export function TransactionList({kind}: {kind:BusinessKind}) {
     try {
       const rows: Transaction[]=[];
       for(let next=1;;next++){
-        const result=await page<Transaction>(path+query({...filters,page:next,pageSize:100}));
+        const result=await page<Transaction>(path+apiQuery('/erp/transactions',{...filters,page:next,pageSize:100}));
         rows.push(...result.data);
         if(next>=result.meta.totalPages)break;
       }
@@ -69,13 +71,14 @@ export function TransactionList({kind}: {kind:BusinessKind}) {
     } catch {setExportError(true);}
     finally {setSaving(false);}
   }
+  const filtered=!!(search||from||to||party||product||employee||category||min||max);
   return <section><PageHeader title={titles[kind]} actions={<>
     {customer&&<ActionLink to="/sales/receipts">Invoice receipts</ActionLink>}
     {kind==='EXPENSE'&&<ActionLink to="/expense-categories">Categories</ActionLink>}
     <ExportButtons disabled={!load.data?.meta.total} busy={saving} download={format=>void download(format)}/>
     <ActionLink variant="primary" to={route+'/new'}>New {kindLabels[kind].toLowerCase()}</ActionLink>
   </>}/>
-  <Panel><FilterBar active={!!(search||from||to||party||product||employee||category||min||max)}
+  <Panel><FilterBar active={filtered}
     onClear={()=>set({search:'',from:'',to:'',party:'',product:'',employee:'',category:'',min:'',max:'',page:1})}>
     <SearchInput placeholder="Reference, name or notes…" value={search} onChange={search=>set({search,page:1})}/>
     <DateFilter from={from} to={to} onChange={(from,to)=>set({from,to,page:1})}/>
@@ -89,7 +92,10 @@ export function TransactionList({kind}: {kind:BusinessKind}) {
   </div>}
   {exportError&&<Notice tone="danger">Could not export the filtered records. Try again.</Notice>}
   <Result load={load}>{result=><><Table rows={result.data} rowHref={r=>'/transactions/'+r.id} sort={sort} direction={direction==='asc'?'asc':'desc'}
-    onSort={column=>set({sort:column,direction:column===sort&&direction==='desc'?'asc':'desc',page:1})} columns={[
+    onSort={column=>set({sort:column,direction:column===sort&&direction==='desc'?'asc':'desc',page:1})}
+    filtered={filtered} emptyTitle={'No '+titles[kind].toLowerCase()+' yet'}
+    emptyDescription={'Records appear here once the first '+kindLabels[kind].toLowerCase()+' is saved.'}
+    emptyAction={<ActionLink variant="primary" to={route+'/new'}>New {kindLabels[kind].toLowerCase()}</ActionLink>} columns={[
     {key:'reference',label:'Reference',sort:'number',render:r=>referenceFor(r)},
     {key:'date',label:'Date',sort:'date',render:r=>isoDay(r.date)},
     {key:'party',label:inventory?'Product':supplier?'Supplier':customer?'Customer':kind==='EXPENSE'?'Category':'Account',
@@ -116,7 +122,7 @@ export function EntryForm({kind,done,party='',billId='',inline=false}: {
   const [date,setDate]=useState(todayKarachi),[notes,setNotes]=useState(''),[reference,setReference]=useState('');
   const [amount,setAmount]=useState(''),[owner,setOwner]=useState(party),[account,setAccount]=useState(''),[destination,setDestination]=useState('');
   const [product,setProduct]=useState(''),[employee,setEmployee]=useState(''),[category,setCategory]=useState('');
-  const state=useSave(createTransaction,done);
+  const state=useSave(createTransaction,done,true,kindLabels[kind]+' saved.');
   const inventory=inventoryTypes.has(kind);
   const supplier=kind==='SUPPLIER_PAYMENT'||kind==='SUPPLIER_OPENING';
   const customer=kind==='CUSTOMER_PAYMENT'||kind==='CUSTOMER_OPENING';
@@ -133,7 +139,8 @@ export function EntryForm({kind,done,party='',billId='',inline=false}: {
     return {...base,amount:decimal(value),...(opening?{}:{accountId:account}),...(supplier?{supplierId:owner}:{}),
       ...(customer?{customerId:owner}:{}),...(billId?{billId}:{}),...(destination?{destinationId:destination}:{}),...(category?{categoryId:category}:{})};
   }
-  return <Panel title={inline?kindLabels[kind]:undefined}><form onSubmit={e=>{e.preventDefault();void state.save(build);}}>
+  const dirty=Boolean(amount||notes||reference||account||destination||product||employee||category||owner!==party)||date!==todayKarachi();
+  return <Panel title={inline?kindLabels[kind]:undefined}><form data-unsaved={dirty||undefined} onSubmit={e=>{e.preventDefault();void state.save(build);}}>
     <fieldset className="form-grid" disabled={state.locked}>
       <DateField value={date} onChange={setDate}/>
       <Field label={inventory?'Quantity':'Amount (PKR)'} inputMode={inventory&&!reason?'numeric':'decimal'}
@@ -190,10 +197,11 @@ function DetailContent({row,reload}: {row:Transaction;reload:()=>void}) {
       {key:'reference',label:'Voucher',render:r=>'VCH-'+r.number},
       {key:'amount',label:'Amount',render:r=>money(r.amount)},{key:'type',label:'Type',render:r=>r.reversesId?'Reversal':'Payment'},
     ]}/></Panel>}
-    {isBill&&row.state==='DRAFT'&&<IssueForm verb="Receive purchase" post={body=>resource('/erp/transactions/'+row.id+'/receive','POST',body)} done={reload}/>}
+    {isBill&&row.state==='DRAFT'&&<IssueForm verb="Receive purchase" saved="Purchase received." post={body=>resource('/erp/transactions/'+row.id+'/receive','POST',body)} done={reload}/>}
     {isBill&&reversible&&row.state==='POSTED'&&row.supplierId&&cents(row.outstanding??'0.00')>0n&&
       <EntryForm kind="SUPPLIER_PAYMENT" billId={row.id} party={row.supplierId} inline done={reload}/>}
     {reversible&&<ReversalForm label={row.state==='DRAFT'?'Cancel draft':isBill?'Reverse bill and return stock':'Reverse transaction'}
+      saved={row.state==='DRAFT'?'Draft cancelled.':isBill?'Bill reversed and stock returned.':'Transaction reversed.'}
       post={body=>resource('/erp/transactions/'+row.id+'/reverse','POST',body)} done={reload}/>}
   </>;
 }

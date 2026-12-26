@@ -1,5 +1,6 @@
 import { BusinessError } from '../masters/master-api.ts';
-import { page, query, resource, type Line as BaseLine } from '../erp/api.ts';
+import { page, resource, type Line as BaseLine } from '../erp/api.ts';
+import { apiQuery } from '../../app/query-contract.ts';
 
 export type Price = {customerId: string; productId: string; rate: string; revision: number;
   product: {id: string; name: string; isActive: boolean}};
@@ -33,20 +34,20 @@ function validateDetail(value: InvoiceDetail) {
   }
   return value;
 }
-export const listPrices = (customerId:string, number:number, signal?:AbortSignal) =>
-  page<Price>('/sales/prices/'+id(customerId)+query({page:number}),signal);
+export const listPrices = (customerId:string, number:number, signal?:AbortSignal, size = 20) =>
+  page<Price>('/sales/prices/'+id(customerId)+apiQuery('/sales/prices',{page:number,pageSize:size}),signal);
 export const savePrice = (body:object) => resource<Price>('/sales/prices','PUT',body);
 export const getPrice = (customerId:string,productId:string,signal?:AbortSignal) =>
   resource<Pick<Price,'customerId'|'productId'|'rate'|'revision'>|null>('/sales/prices/'+id(customerId)+'/'+id(productId),'GET',undefined,signal);
-export const listStocks = (number:number, size:number, signal?:AbortSignal, filters?:{search:string;status:string;direction:string}) => page<Stock>('/finished-stock'+query({page:number,pageSize:size,...filters}),signal);
+export const listStocks = (number:number, size:number, signal?:AbortSignal, filters?:{search:string;status:string;direction:string}) => page<Stock>('/finished-stock'+apiQuery('/finished-stock',{page:number,pageSize:size,...filters}),signal);
 export const listMovements = (productId:string, number:number, size:number, signal?:AbortSignal) =>
-  page<Movement>('/finished-stock/'+id(productId)+'/movements'+query({page:number,pageSize:size}),signal);
+  page<Movement>('/finished-stock/'+id(productId)+'/movements'+apiQuery('/finished-stock/movements',{page:number,pageSize:size}),signal);
 export const postOpening = (body:object) => resource<Movement>('/finished-stock/opening','POST',body);
 export const listInvoices = (number:number,size:number,customerId:string,from:string,to:string,signal?:AbortSignal,sort?:{sort:string;direction:string}) =>
-  page<Invoice>('/sales/invoices'+query({page:number,pageSize:size,customerId,from,to,...sort}),signal).then(result=>({...result,data:result.data.map(validateInvoice)}));
+  page<Invoice>('/sales/invoices'+apiQuery('/sales/invoices',{page:number,pageSize:size,customerId,from,to,...sort}),signal).then(result=>({...result,data:result.data.map(validateInvoice)}));
 export const getInvoice = (invoiceId:string,signal?:AbortSignal) => resource<InvoiceDetail>('/sales/invoices/'+id(invoiceId),'GET',undefined,signal).then(validateDetail);
 export const postInvoice = (body:object) => resource<InvoiceDetail>('/sales/invoices','POST',body).then(validateDetail);
 export const postReceipt = (body:object) => resource<Receipt>('/sales/receipts','POST',body);
 export const listReceipts = (number:number,size:number,customerId:string,from:string,to:string,signal?:AbortSignal,sort?:{sort:string;direction:string}) =>
-  page<Receipt>('/sales/receipts'+query({page:number,pageSize:size,customerId,from,to,...sort}),signal);
+  page<Receipt>('/sales/receipts'+apiQuery('/sales/receipts',{page:number,pageSize:size,customerId,from,to,...sort}),signal);
 export const getReceipt = (receiptId:string,signal?:AbortSignal) => resource<Receipt>('/sales/receipts/'+id(receiptId),'GET',undefined,signal);

@@ -5,14 +5,24 @@ import { Button, EmptyState, LoadingState } from './ui';
 
 export type Column<T,S extends string=string>={key:string;label:string;render:(row:T)=>ReactNode;sort?:S;align?:'end';compact?:boolean};
 export type RowDestination<T>=(row:T)=>string|null|undefined;
-const numericColumns=new Set(['amount','balance','charges','credit','debit','discount','due','price','qty','quantity','rate','sellingPrice','stock','threshold','total','value']);
-export function DataTable<T extends {id:string},S extends string=string>({columns,rows,loading=false,error,retry,sort,direction='asc',onSort,rowHref,rowLabel,onRowOpen,mobileCards=true}:{
+// Right-alignment is inferred from the column key as a convenience. It is a
+// guess, so any money column whose key is not listed should set align:'end'
+// explicitly rather than rely on this.
+const numericColumns=new Set(['amount','balance','charges','cogs','cost','costPrice','credit','debit','discount','due','gross','net','opening','outstanding','paid','price','qty','quantity','rate','received','sellingPrice','stock','subtotal','threshold','total','valuation','value']);
+export function DataTable<T extends {id:string},S extends string=string>({columns,rows,loading=false,error,retry,sort,direction='asc',onSort,rowHref,rowLabel,onRowOpen,mobileCards=true,filtered=false,emptyTitle,emptyDescription,emptyAction}:{
  columns:Column<T,S>[];rows:T[];loading?:boolean;error?:string;retry?:()=>void;sort?:string;direction?:'asc'|'desc';onSort?:(sort:S)=>void;
  onRowOpen?:(row:T)=>(()=>void)|undefined;rowHref?:RowDestination<T>;rowLabel?:(row:T)=>string;mobileCards?:boolean;
+ /** True when a search or filter is narrowing the list, so the empty state can
+  * tell "nothing matches" apart from "nothing exists yet". */
+ filtered?:boolean;emptyTitle?:string;emptyDescription?:string;emptyAction?:ReactNode;
 }){
   if(loading)return <LoadingState label="Loading records…"/>;
   if(error)return <EmptyState error title="Couldn’t load records" description={error} action={retry&&<Button variant="secondary" onClick={retry}>Try again</Button>}/>;
-  if(!rows.length)return <EmptyState title="No records found" description="Change the filters to see other records."/>;
+  // Telling someone to change filters they have not set is confusing on a
+  // first run, and offering "create one" when a filter is hiding rows is worse.
+  if(!rows.length)return filtered
+    ?<EmptyState title="No matching records" description="No records match the current search or filters. Clear them to see everything."/>
+    :<EmptyState title={emptyTitle??'No records yet'} description={emptyDescription??'Records will appear here once they are created.'} action={emptyAction}/>;
   const isNumeric=(column:Column<T,S>)=>column.align==='end'||numericColumns.has(column.key);
   function activate(event:MouseEvent<HTMLTableRowElement>){
     if(event.button!==0||event.defaultPrevented||event.shiftKey||event.ctrlKey||event.metaKey||event.altKey)return;

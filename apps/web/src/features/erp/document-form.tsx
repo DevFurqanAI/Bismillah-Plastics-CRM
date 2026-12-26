@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
-import { Button, ConfirmDialog, Field, Panel } from '../../components/ui';
+import { Button, ConfirmDialog, Field, Notice, Panel } from '../../components/ui';
 import { cents, decimal, invoiceAmounts, quantity, todayKarachi, type InvoiceLineDraft } from '../sales/sales-model';
 import { getPrice } from '../sales/sales-api';
 import { Back, DateField, Notes, Picker, SaveStatus, errorText, money, useSave } from './shared';
@@ -21,7 +21,7 @@ export function DocumentForm<T>({purchase, back, submit, done}: {
   const [account,setAccount] = useState('');
   const [priceError,setPriceError] = useState('');
   const [priceBusy,setPriceBusy] = useState(false);
-  const state = useSave(submit,done);
+  const state = useSave(submit,done,true,purchase?'Purchase bill saved.':'Sales invoice saved.');
   let total: ReturnType<typeof invoiceAmounts> | undefined;
   try {total = invoiceAmounts(lines,paid || '0',discount || '0',charges || '0');} catch { /* show validation when submitted */ }
   function update(key:string, changes:Partial<DraftLine>) {
@@ -79,7 +79,7 @@ export function DocumentForm<T>({purchase, back, submit, done}: {
         </div>)}
         <Button variant="secondary" disabled={lines.length>=100} onClick={()=>setLines(items=>[...items,blank()])}><Plus size={15}/> Add product</Button>
       </div>
-      {priceError&&<p role="status">{priceError}</p>}
+      {priceError&&<Notice tone="warning">{priceError}</Notice>}
       <div className="form-grid">
         <Field label="Discount (PKR)" inputMode="decimal" value={discount} onChange={e=>setDiscount(e.target.value)}/>
         <Field label="Additional charges (PKR)" inputMode="decimal" value={charges} onChange={e=>setCharges(e.target.value)}/>
@@ -99,10 +99,10 @@ export function DocumentForm<T>({purchase, back, submit, done}: {
   </form></Panel>;
 }
 
-export function IssueForm<T>({verb,post,done}: {verb:string;post:(input:object)=>Promise<T>;done:(r:T)=>void}) {
+export function IssueForm<T>({verb,saved,post,done}: {verb:string;saved:string;post:(input:object)=>Promise<T>;done:(r:T)=>void}) {
   const [paid,setPaid]=useState('0');
   const [account,setAccount]=useState('');
-  const state=useSave(post,done);
+  const state=useSave(post,done,true,saved);
   return <Panel title={verb}><form onSubmit={event=>{event.preventDefault();void state.save(()=>{
     const payment=cents(paid||'0');
     if(payment>0n&&!account)throw new Error('Select a payment account.');
@@ -116,11 +116,11 @@ export function IssueForm<T>({verb,post,done}: {verb:string;post:(input:object)=
   </form></Panel>;
 }
 
-export function ReversalForm<T>({label,post,done}: {label:string;post:(input:object)=>Promise<T>;done:(r:T)=>void}) {
+export function ReversalForm<T>({label,saved,post,done}: {label:string;saved:string;post:(input:object)=>Promise<T>;done:(r:T)=>void}) {
   const [date,setDate]=useState(todayKarachi);
   const [notes,setNotes]=useState('');
   const [open,setOpen]=useState(false);
-  const state=useSave(post,result=>{setOpen(false);done(result);});
+  const state=useSave(post,result=>{setOpen(false);done(result);},true,saved);
   return <Panel><Button variant="secondary" onClick={()=>setOpen(true)}>{label}</Button>
     <ConfirmDialog title={label} open={open} busy={state.locked} onClose={()=>setOpen(false)}>
       <p>Enter the effective date and a reason for the transaction history.</p>

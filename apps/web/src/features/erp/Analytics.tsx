@@ -6,6 +6,7 @@ import { ArrowDownLeft, ArrowRight, ArrowUpRight, Boxes, CircleDollarSign, Facto
 import { Notice, PageHeader, Panel, Status } from '../../components/ui';
 import { todayKarachi } from '../sales/sales-model';
 import { page, query, resource } from './api';
+import { apiQuery, breakdownGroup, breakdownOrder, businessDate, reportPeriod } from '../../app/query-contract';
 import { Document, Pager, PrintButton, Result, Table, ExportButtons, exportRows, type ExportFormat, labelKind, money, useLoad } from './shared';
 
 type Trend = {date:string;sales:string;purchases:string;expenses:string;production:string};
@@ -28,7 +29,7 @@ function startDate(period:Period,today:string) {
   return date.toISOString().slice(0,10);
 }
 function usePeriod() {
-  const [{period:selected,from,to},set]=useListState({period:'month',from:'',to:''});
+  const [{period:selected,from,to},set]=useListState({period:'month',from:'',to:''},{period:reportPeriod,from:businessDate,to:businessDate});
   const period=periods.find(p=>p.id===selected)?.id??'month';
   const today=todayKarachi();
   const range=period==='custom'?{from,to}:{from:startDate(period,today),to:today};
@@ -39,7 +40,7 @@ function usePeriod() {
   return {range,filters};
 }
 function useSummary(range:{from:string;to:string}) {
-  return useLoad(s=>resource<Summary>('/erp/reports/summary'+query(range),'GET',undefined,s),range.from+'/'+range.to);
+  return useLoad(s=>resource<Summary>('/erp/reports/summary'+apiQuery('/erp/reports/summary',range),'GET',undefined,s),range.from+'/'+range.to);
 }
 function Sparkline({data,label}:{data:number[];label:string}) {
   if(data.length<2)return null;
@@ -63,13 +64,17 @@ function TrendChart({rows}: {rows:Trend[]}) {
   const [hover,setHover]=useState<Trend>();
   const visible=rows.slice(-35);
   const highest=Math.max(1,...visible.map(r=>Math.abs(Number(r[metric]))));
+  const peak=visible.reduce((best,r)=>Math.abs(Number(r[metric]))>Math.abs(Number(best[metric]))?r:best,visible[0]??{date:'',sales:'0',purchases:'0',expenses:'0',production:'0'});
   const text=metric==='sales'?'Sales':metric==='purchases'?'Purchases':'Expenses';
   return <Panel title="Business trends"><div className="chart-toolbar"><div className="chart-options" role="group" aria-label="Chart series">
     {(['sales','purchases','expenses'] as const).map(key=><button type="button" aria-pressed={key===metric} key={key} onClick={()=>{setMetric(key);setHover(undefined);}}>{labelKind(key)}</button>)}
   </div>{hover&&<output className="chart-tooltip">{hover.date} · {money(hover[metric])}</output>}</div>{visible.length?<><div className="trend-chart" role="group" aria-label={text+' by transaction date'}>
     {visible.map(r=><button className="trend-column" type="button" key={r.date} onMouseEnter={()=>setHover(r)} onFocus={()=>setHover(r)} onClick={()=>setHover(r)} aria-label={r.date+' · '+money(r[metric])}><span className={'trend-bar '+(Number(r[metric])<0?'negative':'')}
       style={{height:Math.max(Number(r[metric])===0?1:3,Math.abs(Number(r[metric]))/highest*100)+'%'}} aria-hidden="true"/></button>)}
-    </div><div className="chart-axis"><span>{visible[0].date}</span><span>{visible.at(-1)?.date}</span></div>
+    </div><div className="chart-axis"><span>{visible[0].date}</span>
+      {/* Read the peak off the row itself: recomputing it from the bar heights
+          would print a float where the server sent an exact decimal. */}
+      <span className="chart-peak">Tallest bar {money(peak[metric].replace('-',''))}</span><span>{visible.at(-1)?.date}</span></div>
     {rows.length>visible.length&&<small>Showing the latest {visible.length} active dates in the selected period.</small>}
   </>:<div className="chart-empty"><CircleDollarSign size={24}/><p>Sales, purchases and expenses will appear here after posting.</p></div>}</Panel>;
 }
@@ -143,7 +148,8 @@ const groups=[
 type Group = typeof groups[number][0];
 type ReportRow={id:string;name:string;amount:string};
 function ReportBreakdown({range}: {range:{from:string;to:string}}) {
-  const [{group:selected,search,order,reportPage:number,reportSize:size},set]=useListState({group:'customer-sales',search:'',order:'value',reportPage:1,reportSize:20});
+  const [{group:selected,search,order,reportPage:number,reportSize:size},set]=useListState({group:'customer-sales',search:'',order:'value',reportPage:1,reportSize:20},
+    {group:breakdownGroup,order:breakdownOrder});
   const group=groups.find(g=>g[0]===selected)?.[0]??'customer-sales';
   const [busy,setBusy]=useState(false),[error,setError]=useState(false);
   function destination(row:ReportRow) {
@@ -156,14 +162,14 @@ function ReportBreakdown({range}: {range:{from:string;to:string}}) {
   }
   const filter={group,search,order,...range};
   const path='/erp/reports/breakdown';
-  const load=useLoad(s=>page<ReportRow>(path+query({...filter,page:number,pageSize:size}),s),JSON.stringify([filter,number,size]));
+  const load=useLoad(s=>page<ReportRow>(path+apiQuery('/erp/reports/breakdown',{...filter,page:number,pageSize:size}),s),JSON.stringify([filter,number,size]));
   const quantity=group.includes('production');
   async function download(format:ExportFormat) {
     setBusy(true);setError(false);
     try{
       const rows:ReportRow[]=[];
       for(let p=1;;p++){
-        const result=await page<ReportRow>(path+query({...filter,page:p,pageSize:100}));
+        const result=await page<ReportRow>(path+apiQuery('/erp/reports/breakdown',{...filter,page:p,pageSize:100}));
         rows.push(...result.data);
         if(p>=result.meta.totalPages)break;
       }
@@ -181,7 +187,9 @@ function ReportBreakdown({range}: {range:{from:string;to:string}}) {
     {group==='product-sales'&&<p>Product totals include line rates before invoice-level discounts and charges.</p>}
     {group.endsWith('balances')&&<p>Balances include all entries through the end date.</p>}
     {error&&<Notice tone="danger">Could not export the report.</Notice>}
-    <Result load={load}>{result=><><Table rows={result.data} rowHref={destination} columns={[{key:'name',label:'Name',render:r=>r.name},
+    <Result load={load}>{result=><><Table rows={result.data} rowHref={destination} filtered={!!search}
+      emptyTitle="Nothing to report" emptyDescription="No posted records fall in the selected period for this breakdown."
+      columns={[{key:'name',label:'Name',render:r=>r.name},
       {key:'value',label:quantity?'Quantity':'Value',render:r=>quantity?r.amount:money(r.amount)}]}/>
       <Pager meta={result.meta} change={(reportPage,reportSize)=>set({reportPage,reportSize})}/></>}</Result>
   </Panel>;

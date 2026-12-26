@@ -6,7 +6,8 @@ import { useParams } from 'react-router';
 import { Button, Field, Notice, PageHeader, Panel, Status } from '../../components/ui';
 import { useAuth } from '../auth/AuthProvider';
 import { todayKarachi } from '../sales/sales-model';
-import { getRegister, getSettings, page, query, resource, type Account, type Employee, type Ref, type Register, type Settings } from './api';
+import { getRegister, getSettings, page, resource, type Account, type Employee, type Ref, type Register, type Settings } from './api';
+import { apiQuery, listStatus } from '../../app/query-contract';
 import { Back, DateField, Notes, Pager, Result, SaveStatus, Table, isoDay, money, useLoad, useSave } from './shared';
 
 const names = {accounts:'Accounts',employees:'Employees','expense-categories':'Expense categories'};
@@ -14,19 +15,22 @@ const singular = {accounts:'account',employees:'employee','expense-categories':'
 const pathFor = (register:Register)=>'/erp/registers/'+register;
 
 export function RegisterList({register}: {register:Register}) {
-  const [{search,status,page:number,size},set]=useListState({search:'',status:'all',page:1,size:20});
+  const [{search,status,page:number,size},set]=useListState({search:'',status:'active',page:1,size:20},{status:listStatus});
   const path=pathFor(register);
-  const load=useLoad(s=>page<Ref & Partial<Account & Employee>>(path+query({search,status,page:number,pageSize:size}),s),[path,search,status,number,size].join('/'));
+  const load=useLoad(s=>page<Ref & Partial<Account & Employee>>(path+apiQuery('/erp/registers',{search,status,page:number,pageSize:size}),s),[path,search,status,number,size].join('/'));
   return <section><PageHeader title={names[register]} actions={<>
     {register==='accounts'&&<><ActionLink to="/contributions">Contributions</ActionLink><ActionLink to="/withdrawals">Withdrawals</ActionLink></>}
     {register==='expense-categories'&&<ActionLink to="/expenses">Expenses</ActionLink>}
     <ActionLink variant="primary" to={'/'+register+'/new'}>Add {singular[register]}</ActionLink>
-  </>}/><Panel><FilterBar active={!!search||status!=='all'} onClear={()=>set({search:'',status:'all',page:1})}>
+  </>}/><Panel><FilterBar active={!!search||status!=='active'} onClear={()=>set({search:'',status:'active',page:1})}>
     <SearchInput label="Search by name" value={search} onChange={search=>set({search,page:1})}/>
     <label className="ui-field">Status<select value={status} onChange={e=>set({status:e.target.value,page:1})}>
-      <option value="all">All records</option><option value="active">Active</option><option value="inactive">Inactive</option>
+      <option value="active">Active</option><option value="inactive">Inactive</option><option value="all">All records</option>
     </select></label>
-  </FilterBar><Result load={load}>{result=><><Table rows={result.data} rowHref={r=>'/'+register+'/'+r.id} columns={[
+  </FilterBar><Result load={load}>{result=><><Table rows={result.data} rowHref={r=>'/'+register+'/'+r.id}
+    filtered={!!search||status!=='active'} emptyTitle={'No '+names[register].toLowerCase()+' yet'}
+    emptyDescription={'Add the first '+singular[register]+' to use it on transactions and reports.'}
+    emptyAction={<ActionLink variant="primary" to={'/'+register+'/new'}>Add {singular[register]}</ActionLink>} columns={[
     {key:'name',label:'Name',render:r=>r.name},
     {key:'status',label:'Status',render:r=><Status tone={r.isActive?'success':'neutral'}>{r.isActive?'Active':'Inactive'}</Status>},
     ...(register==='accounts'?[{key:'type',label:'Type',render:(r:Partial<Account>)=>r.kind==='CASH'?'Cash':'Bank'},
@@ -60,7 +64,7 @@ function EditorForm({register,row,reload}: {register:Register;row?:Ref & Partial
   const state=useSave((body:object)=>resource<Ref>(pathFor(register)+(row?'/'+row.id:''),row?'PATCH':'POST',body),saved=>{
     if(row){reload?.();return;}
     navigate('/'+register+'/'+saved.id,{replace:true});
-  },isAccount&&!row);
+  },isAccount&&!row,row?'Changes saved.':name.replace(/^./,c=>c.toUpperCase())+' created.');
   const assign=<K extends keyof typeof values>(field:K,value:(typeof values)[K])=>setValues(v=>({...v,[field]:value}));
   function payload() {
     const base={name:values.name,isActive:values.isActive,...(row?{revision:row.revision}:{})};
@@ -107,9 +111,10 @@ export function SettingsPage() {
 }
 function SettingsForm({settings,reload}: {settings:Settings;reload:()=>void}) {
   const [values,setValues]=useState(settings);
-  const state=useSave(body=>resource('/erp/settings','PATCH',body),reload,false);
+  const state=useSave(body=>resource('/erp/settings','PATCH',body),reload,false,'Business settings saved.');
   const update=(key:keyof Settings,value:string)=>setValues(v=>({...v,[key]:value}));
-  return <Panel title="Document branding"><form onSubmit={e=>{e.preventDefault();void state.save(()=>values);}}>
+  return <Panel title="Document branding"><form data-unsaved={JSON.stringify(values)!==JSON.stringify(settings)||undefined}
+    onSubmit={e=>{e.preventDefault();void state.save(()=>values);}}>
     <fieldset className="form-grid" disabled={state.locked}>
       <Field label="Business name" value={values.name} required maxLength={160} onChange={e=>update('name',e.target.value)}/>
       <Field label="Phone" type="tel" value={values.phone} maxLength={40} onChange={e=>update('phone',e.target.value)}/>
@@ -128,17 +133,19 @@ export function Administration() {
   const self=auth.kind==='ready'?auth.session.identity.data.id:null;
   const [{page:number,size,auditPage,auditSize},set]=useListState({page:1,size:20,auditPage:1,auditSize:20});
   const [adding,setAdding]=useState(false),[editing,setEditing]=useState<User>(),[message,setMessage]=useState('');
-  const users=useLoad(s=>page<User>('/erp/users'+query({page:number,pageSize:size}),s),number+'/'+size);
-  const audit=useLoad(s=>page<Audit>('/erp/audit'+query({page:auditPage,pageSize:auditSize}),s),auditPage+'/'+auditSize);
+  const users=useLoad(s=>page<User>('/erp/users'+apiQuery('/erp/users',{page:number,pageSize:size}),s),number+'/'+size);
+  const audit=useLoad(s=>page<Audit>('/erp/audit'+apiQuery('/erp/audit',{page:auditPage,pageSize:auditSize}),s),auditPage+'/'+auditSize);
   const done=()=>{setEditing(undefined);setAdding(false);setMessage('Account change saved.');users.retry();audit.retry();};
   return <section><PageHeader title="Administration" actions={<Button onClick={()=>{setAdding(!adding);setEditing(undefined);}}>{adding?'Close form':'Add user'}</Button>}/>
     {message&&<Notice tone="success">{message}</Notice>}
     {adding&&<UserForm done={done}/>}
     {editing&&<UserForm key={editing.id} user={editing} done={done}/>}
-    <Panel title="User accounts"><Result load={users}>{result=><><Table rows={result.data} onRowOpen={r=>r.id===self?undefined:()=>{setEditing(r);setAdding(false);}} columns={[
+    <Panel title="User accounts"><p>Select a user to change their role or access. Your own account is managed from <ActionLink size="sm" variant="ghost" to="/security">Account security</ActionLink>.</p>
+    <Result load={users}>{result=><><Table rows={result.data} onRowOpen={r=>r.id===self?undefined:()=>{setEditing(r);setAdding(false);}} columns={[
       {key:'name',label:'Name',render:r=>r.displayName},{key:'email',label:'Email',render:r=>r.email},
       {key:'role',label:'Role',render:r=>r.role==='OWNER'?'Owner':'Super Admin'},
-      {key:'status',label:'Status',render:r=><Status tone={r.isActive?'success':'neutral'}>{r.isActive?'Active':'Inactive'}</Status>},
+      {key:'status',label:'Status',render:r=><>{r.id===self&&<Status tone="info">You</Status>}
+        <Status tone={r.isActive?'success':'neutral'}>{r.isActive?'Active':'Inactive'}</Status></>},
     ]}/><Pager meta={result.meta} change={(page,size)=>set({page,size})}/></>}</Result></Panel>
     <Panel title="Audit history"><Result load={audit}>{result=><><Table rows={result.data} columns={[
       {key:'action',label:'Action',render:r=>r.action.replaceAll('_',' ')},
@@ -150,8 +157,9 @@ export function Administration() {
 function UserForm({user,done}: {user?:User;done:()=>void}) {
   const [name,setName]=useState(''),[email,setEmail]=useState(''),[password,setPassword]=useState('');
   const [role,setRole]=useState<User['role']>(user?.role??'OWNER'),[active,setActive]=useState(user?.isActive??true);
-  const state=useSave(body=>resource('/erp/users'+(user?'/'+user.id:''),user?'PATCH':'POST',body),done,false);
-  return <Panel title={user?'Manage '+user.displayName:'Create authorized user'}><form onSubmit={e=>{e.preventDefault();void state.save(()=>
+  const state=useSave(body=>resource('/erp/users'+(user?'/'+user.id:''),user?'PATCH':'POST',body),done,false,user?'Access updated.':'User created.');
+  const dirty=user?role!==user.role||active!==user.isActive:Boolean(name||email||password);
+  return <Panel title={user?'Manage '+user.displayName:'Create authorized user'}><form data-unsaved={dirty||undefined} onSubmit={e=>{e.preventDefault();void state.save(()=>
     user?{role,isActive:active}:{role,email,displayName:name,password});}}>
     <fieldset className="form-grid" disabled={state.locked}>
       {user?<label className="ui-field">Status<select value={active?'active':'inactive'} onChange={e=>setActive(e.target.value==='active')}>

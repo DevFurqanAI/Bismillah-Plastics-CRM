@@ -240,16 +240,32 @@ a leaked database does not yield usable tokens — but a leaked token is a live 
 expires or is revoked.
 
 **Storage requirements.** Persist the token with
-[`flutter_secure_storage`](https://pub.dev/packages/flutter_secure_storage), which uses the Android
-Keystore. Never put it in `SharedPreferences`, a file, a log line, an analytics event, or a crash
-report.
+[`flutter_secure_storage`](https://pub.dev/packages/flutter_secure_storage), which wraps the key in
+the Android Keystore. Never put it in `SharedPreferences`, a file, a log line, an analytics event,
+or a crash report.
+
+This project uses **v11**, where the defaults are already what you want — RSA-OAEP key wrapping with
+AES-GCM data encryption, requiring API 23+. Pass no cipher options:
 
 ```dart
-const storage = FlutterSecureStorage(
-  aOptions: AndroidOptions(encryptedSharedPreferences: true),
-);
+const storage = FlutterSecureStorage(aOptions: AndroidOptions());
+
 await storage.write(key: 'bp_session_token', value: token);
+final token = await storage.read(key: 'bp_session_token'); // null when absent or unreadable
 ```
+
+Two notes specific to v11:
+
+- `encryptedSharedPreferences` was **removed** in v10. Older tutorials and answers still pass
+  `AndroidOptions(encryptedSharedPreferences: true)`; that no longer compiles, because Google
+  deprecated the Jetpack Security library it depended on.
+- `resetOnError` defaults to `true`, so an entry that cannot be decrypted (for example after a
+  restore to a new device) is cleared rather than throwing. Treat a `null` read as "signed out" and
+  send the user to the login screen — do not treat it as an error state.
+
+Do not reach for `AndroidOptions.biometric()` for the session token. The user has already proven
+identity with a password and a TOTP code, and it would add a biometric prompt on top of that while
+raising the floor to API 28.
 
 **Renewal.** While the token is still valid, extend it without re-entering the password or a TOTP
 code:
