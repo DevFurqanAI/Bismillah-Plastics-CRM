@@ -1,3 +1,7 @@
+import 'dart:async';
+
+import '../common/build_info.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -262,6 +266,8 @@ class _SettingsFormState extends ConsumerState<_SettingsForm> {
               padding: const EdgeInsets.symmetric(vertical: 14),
             ),
           ),
+          const SizedBox(height: 24),
+          const Center(child: _BuildStamp()),
         ],
       ),
     );
@@ -311,4 +317,41 @@ class _Problem implements ApiException {
   bool get isTransient => false;
   @override
   bool get isNetworkFailure => false;
+}
+
+/// Shows the installed build so a bug report can name it. The lookup itself
+/// lives in build_info.dart, where it is covered by tests.
+class _BuildStamp extends StatefulWidget {
+  const _BuildStamp();
+
+  @override
+  State<_BuildStamp> createState() => _BuildStampState();
+}
+
+class _BuildStampState extends State<_BuildStamp> {
+  String? _stamp;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    final stamp = await installedBuildLabel();
+    if (mounted) setState(() => _stamp = stamp);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final stamp = _stamp;
+    if (stamp == null) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+    return Text(
+      stamp,
+      style: theme.textTheme.bodySmall?.copyWith(
+        color: theme.colorScheme.onSurfaceVariant,
+      ),
+    );
+  }
 }
