@@ -1,0 +1,169 @@
+import { useListState } from '../../app/list-state';
+import { FilterBar,SearchInput } from '../../components/Filters';
+import { ActionLink,useRecordNavigate } from '../../app/record-navigation';
+import { useRef,useState } from 'react';
+import { useParams } from 'react-router';
+import { Button, Field, Notice, PageHeader, Panel, Status } from '../../components/ui';
+import { useAuth } from '../auth/AuthProvider';
+import { todayKarachi } from '../sales/sales-model';
+import { getRegister, getSettings, page, query, resource, type Account, type Employee, type Ref, type Register, type Settings } from './api';
+import { Back, DateField, Notes, Pager, Result, SaveStatus, Table, isoDay, money, useLoad, useSave } from './shared';
+
+const names = {accounts:'Accounts',employees:'Employees','expense-categories':'Expense categories'};
+const singular = {accounts:'account',employees:'employee','expense-categories':'expense category'};
+const pathFor = (register:Register)=>'/erp/registers/'+register;
+
+export function RegisterList({register}: {register:Register}) {
+  const [{search,status,page:number,size},set]=useListState({search:'',status:'all',page:1,size:20});
+  const path=pathFor(register);
+  const load=useLoad(s=>page<Ref & Partial<Account & Employee>>(path+query({search,status,page:number,pageSize:size}),s),[path,search,status,number,size].join('/'));
+  return <section><PageHeader title={names[register]} actions={<>
+    {register==='accounts'&&<><ActionLink to="/contributions">Contributions</ActionLink><ActionLink to="/withdrawals">Withdrawals</ActionLink></>}
+    {register==='expense-categories'&&<ActionLink to="/expenses">Expenses</ActionLink>}
+    <ActionLink variant="primary" to={'/'+register+'/new'}>Add {singular[register]}</ActionLink>
+  </>}/><Panel><FilterBar active={!!search||status!=='all'} onClear={()=>set({search:'',status:'all',page:1})}>
+    <SearchInput label="Search by name" value={search} onChange={search=>set({search,page:1})}/>
+    <label className="ui-field">Status<select value={status} onChange={e=>set({status:e.target.value,page:1})}>
+      <option value="all">All records</option><option value="active">Active</option><option value="inactive">Inactive</option>
+    </select></label>
+  </FilterBar><Result load={load}>{result=><><Table rows={result.data} rowHref={r=>'/'+register+'/'+r.id} columns={[
+    {key:'name',label:'Name',render:r=>r.name},
+    {key:'status',label:'Status',render:r=><Status tone={r.isActive?'success':'neutral'}>{r.isActive?'Active':'Inactive'}</Status>},
+    ...(register==='accounts'?[{key:'type',label:'Type',render:(r:Partial<Account>)=>r.kind==='CASH'?'Cash':'Bank'},
+      {key:'balance',label:'Current balance',render:(r:Partial<Account>)=>money(r.balance)},
+      {key:'statement',label:'Statement',render:(r:Partial<Account>)=><ActionLink to={'/accounts/'+r.id+'/statement'}>View statement</ActionLink>}]:[]),
+    ...(register==='employees'?[{key:'designation',label:'Designation',render:(r:Partial<Employee>)=>r.designation||'—'},
+      {key:'phone',label:'Phone',render:(r:Partial<Employee>)=>r.phone||'—'}]:[]),
+  ]}/><Pager meta={result.meta} change={(page,size)=>set({page,size})}/></>}</Result></Panel></section>;
+}
+
+export function RegisterEditor({register,fresh=false}: {register:Register;fresh?:boolean}) {
+  const {id=''}=useParams();
+  return fresh?<EditorForm register={register}/>:<ExistingRegister key={register+id} register={register} id={id}/>;
+}
+function ExistingRegister({register,id}: {register:Register;id:string}) {
+  const load=useLoad(s=>getRegister<Ref & Partial<Account & Employee>>(register,id,s),register+id);
+  return <Result load={load}>{row=><EditorForm key={row.revision} register={register} row={row} reload={load.retry}/>}</Result>;
+}
+function EditorForm({register,row,reload}: {register:Register;row?:Ref & Partial<Account & Employee>;reload?:()=>void}) {
+  const navigate=useRecordNavigate();
+  const name=singular[register];
+  const isAccount=register==='accounts';
+  const isEmployee=register==='employees';
+  const [values,setValues]=useState({
+    name:row?.name??'',isActive:row?.isActive??true,kind:row?.kind??'CASH',details:row?.details??'',
+    openingDate:row?.openingDate?isoDay(row.openingDate):todayKarachi(),openingBalance:row?.openingBalance??'0',
+    phone:row?.phone??'',address:row?.address??'',designation:row?.designation??'',employmentType:row?.employmentType??'',
+    joiningDate:row?.joiningDate?isoDay(row.joiningDate):todayKarachi(),notes:row?.notes??'',
+  });
+  const starting=useRef(JSON.stringify(values));
+  const state=useSave((body:object)=>resource<Ref>(pathFor(register)+(row?'/'+row.id:''),row?'PATCH':'POST',body),saved=>{
+    if(row){reload?.();return;}
+    navigate('/'+register+'/'+saved.id,{replace:true});
+  },isAccount&&!row);
+  const assign=<K extends keyof typeof values>(field:K,value:(typeof values)[K])=>setValues(v=>({...v,[field]:value}));
+  function payload() {
+    const base={name:values.name,isActive:values.isActive,...(row?{revision:row.revision}:{})};
+    if(isAccount)return {...base,details:values.details,...(row?{}:{requestId:crypto.randomUUID(),kind:values.kind,openingDate:values.openingDate,openingBalance:values.openingBalance})};
+    if(isEmployee)return {...base,phone:values.phone,address:values.address,designation:values.designation,
+      employmentType:values.employmentType,joiningDate:values.joiningDate,notes:values.notes};
+    return base;
+  }
+  return <section><PageHeader title={row?row.name:'New '+name} actions={<>
+    <Back to={'/'+register}/>
+    {row&&isAccount&&<ActionLink to={'/accounts/'+row.id+'/statement'}>Account statement</ActionLink>}
+    {row&&isEmployee&&<ActionLink to={'/production?employee='+row.id}>Production history</ActionLink>}
+  </>}/><Panel><form data-unsaved={starting.current!==JSON.stringify(values)||undefined} onSubmit={e=>{e.preventDefault();void state.save(payload);}}>
+    <fieldset className="form-grid" disabled={state.locked}>
+      <Field label="Name" required value={values.name} maxLength={isEmployee?160:120} onChange={e=>assign('name',e.target.value)}/>
+      <label className="ui-field">Status<select value={values.isActive?'active':'inactive'} onChange={e=>assign('isActive',e.target.value==='active')}>
+        <option value="active">Active</option><option value="inactive">Inactive</option></select></label>
+      {isAccount&&<>
+        <label className="ui-field">Account type<select value={values.kind} disabled={!!row} onChange={e=>assign('kind',e.target.value as Account['kind'])}>
+          <option value="CASH">Cash</option><option value="BANK">Bank</option></select></label>
+        <Field label="Banking details" value={values.details} maxLength={300} onChange={e=>assign('details',e.target.value)}/>
+        {row?<dl className="checks"><div><dt>Opening date</dt><dd>{values.openingDate}</dd></div><div><dt>Opening balance</dt><dd>{money(values.openingBalance)}</dd></div></dl>
+          :<><DateField label="Opening date" value={values.openingDate} onChange={v=>assign('openingDate',v)}/>
+            <Field label="Opening balance (PKR)" required inputMode="decimal" value={values.openingBalance} onChange={e=>assign('openingBalance',e.target.value)}/></>}
+      </>}
+      {isEmployee&&<>
+        <Field label="Phone" type="tel" value={values.phone} maxLength={40} onChange={e=>assign('phone',e.target.value)}/>
+        <Field label="Address" value={values.address} maxLength={300} onChange={e=>assign('address',e.target.value)}/>
+        <DateField label="Joining date" value={values.joiningDate} onChange={v=>assign('joiningDate',v)}/>
+        <Field label="Designation" value={values.designation} maxLength={120} onChange={e=>assign('designation',e.target.value)}/>
+        <Field label="Employment type" value={values.employmentType} maxLength={80} onChange={e=>assign('employmentType',e.target.value)}/>
+        <Notes value={values.notes} onChange={v=>assign('notes',v)}/>
+      </>}
+    </fieldset>
+    <SaveStatus state={state}/><div className="form-actions"><Button type="submit" disabled={state.busy||state.needsReload}>
+      {state.frozen?'Retry submission':row?'Save changes':'Create '+name}</Button></div>
+  </form></Panel></section>;
+}
+
+export function SettingsPage() {
+  const load=useLoad(getSettings,'settings');
+  return <section><PageHeader title="Settings" actions={<><ActionLink to="/account">My profile</ActionLink><ActionLink to="/security">Account security</ActionLink></>}/>
+    <Result load={load}>{settings=><SettingsForm key={settings.revision} settings={settings} reload={load.retry}/>}</Result></section>;
+}
+function SettingsForm({settings,reload}: {settings:Settings;reload:()=>void}) {
+  const [values,setValues]=useState(settings);
+  const state=useSave(body=>resource('/erp/settings','PATCH',body),reload,false);
+  const update=(key:keyof Settings,value:string)=>setValues(v=>({...v,[key]:value}));
+  return <Panel title="Document branding"><form onSubmit={e=>{e.preventDefault();void state.save(()=>values);}}>
+    <fieldset className="form-grid" disabled={state.locked}>
+      <Field label="Business name" value={values.name} required maxLength={160} onChange={e=>update('name',e.target.value)}/>
+      <Field label="Phone" type="tel" value={values.phone} maxLength={40} onChange={e=>update('phone',e.target.value)}/>
+      <Field label="Email" type="email" value={values.email} maxLength={254} onChange={e=>update('email',e.target.value)}/>
+      <Field label="Address" value={values.address} maxLength={300} onChange={e=>update('address',e.target.value)}/>
+      <Notes label="Document footer" value={values.invoiceFooter} onChange={v=>update('invoiceFooter',v)}/>
+    </fieldset>
+    <SaveStatus state={state}/><div className="form-actions"><Button type="submit" disabled={state.locked}>Save business settings</Button></div>
+  </form></Panel>;
+}
+
+type User = {id:string;displayName:string;email:string;role:'OWNER'|'SUPER_ADMIN';isActive:boolean};
+type Audit = {id:string;actorId:string;subjectId:string;action:string;createdAt:string};
+export function Administration() {
+  const {state:auth}=useAuth();
+  const self=auth.kind==='ready'?auth.session.identity.data.id:null;
+  const [{page:number,size,auditPage,auditSize},set]=useListState({page:1,size:20,auditPage:1,auditSize:20});
+  const [adding,setAdding]=useState(false),[editing,setEditing]=useState<User>(),[message,setMessage]=useState('');
+  const users=useLoad(s=>page<User>('/erp/users'+query({page:number,pageSize:size}),s),number+'/'+size);
+  const audit=useLoad(s=>page<Audit>('/erp/audit'+query({page:auditPage,pageSize:auditSize}),s),auditPage+'/'+auditSize);
+  const done=()=>{setEditing(undefined);setAdding(false);setMessage('Account change saved.');users.retry();audit.retry();};
+  return <section><PageHeader title="Administration" actions={<Button onClick={()=>{setAdding(!adding);setEditing(undefined);}}>{adding?'Close form':'Add user'}</Button>}/>
+    {message&&<Notice tone="success">{message}</Notice>}
+    {adding&&<UserForm done={done}/>}
+    {editing&&<UserForm key={editing.id} user={editing} done={done}/>}
+    <Panel title="User accounts"><Result load={users}>{result=><><Table rows={result.data} onRowOpen={r=>r.id===self?undefined:()=>{setEditing(r);setAdding(false);}} columns={[
+      {key:'name',label:'Name',render:r=>r.displayName},{key:'email',label:'Email',render:r=>r.email},
+      {key:'role',label:'Role',render:r=>r.role==='OWNER'?'Owner':'Super Admin'},
+      {key:'status',label:'Status',render:r=><Status tone={r.isActive?'success':'neutral'}>{r.isActive?'Active':'Inactive'}</Status>},
+    ]}/><Pager meta={result.meta} change={(page,size)=>set({page,size})}/></>}</Result></Panel>
+    <Panel title="Audit history"><Result load={audit}>{result=><><Table rows={result.data} columns={[
+      {key:'action',label:'Action',render:r=>r.action.replaceAll('_',' ')},
+      {key:'date',label:'Date (Pakistan)',render:r=>new Date(r.createdAt).toLocaleString('en-PK',{timeZone:'Asia/Karachi'})},
+      {key:'actor',label:'Actor ID',render:r=>r.actorId},{key:'subject',label:'Subject ID',render:r=>r.subjectId},
+    ]}/><Pager meta={result.meta} change={(auditPage,auditSize)=>set({auditPage,auditSize})}/></>}</Result></Panel>
+  </section>;
+}
+function UserForm({user,done}: {user?:User;done:()=>void}) {
+  const [name,setName]=useState(''),[email,setEmail]=useState(''),[password,setPassword]=useState('');
+  const [role,setRole]=useState<User['role']>(user?.role??'OWNER'),[active,setActive]=useState(user?.isActive??true);
+  const state=useSave(body=>resource('/erp/users'+(user?'/'+user.id:''),user?'PATCH':'POST',body),done,false);
+  return <Panel title={user?'Manage '+user.displayName:'Create authorized user'}><form onSubmit={e=>{e.preventDefault();void state.save(()=>
+    user?{role,isActive:active}:{role,email,displayName:name,password});}}>
+    <fieldset className="form-grid" disabled={state.locked}>
+      {user?<label className="ui-field">Status<select value={active?'active':'inactive'} onChange={e=>setActive(e.target.value==='active')}>
+        <option value="active">Active</option><option value="inactive">Inactive</option></select></label>:<>
+        <Field label="Name" value={name} maxLength={100} required onChange={e=>setName(e.target.value)}/>
+        <Field label="Email" type="email" value={email} maxLength={254} required onChange={e=>setEmail(e.target.value)}/>
+        <Field label="Initial password" type="password" autoComplete="new-password" value={password} required minLength={15} maxLength={128} onChange={e=>setPassword(e.target.value)}/>
+      </>}
+      <label className="ui-field">Role<select value={role} onChange={e=>setRole(e.target.value as User['role'])}>
+        <option value="OWNER">Owner</option><option value="SUPER_ADMIN">Super Admin</option></select></label>
+    </fieldset>
+    {user&&<p>Saving access changes revokes this user’s current sessions.</p>}
+    <SaveStatus state={state}/><div className="form-actions"><Button type="submit" disabled={state.locked}>{user?'Save access':'Create user'}</Button></div>
+  </form></Panel>;
+}

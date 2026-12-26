@@ -1,0 +1,210 @@
+import { useListState } from '../../app/list-state';
+import { DateFilter,FilterBar,SearchInput } from '../../components/Filters';
+import { ActionLink } from '../../app/record-navigation';
+import { useState, type ReactNode } from 'react';
+import { ArrowDownLeft, ArrowRight, ArrowUpRight, Boxes, CircleDollarSign, Factory, Landmark, Receipt, ShoppingCart, Wallet } from 'lucide-react';
+import { Notice, PageHeader, Panel, Status } from '../../components/ui';
+import { todayKarachi } from '../sales/sales-model';
+import { page, query, resource } from './api';
+import { Document, Pager, PrintButton, Result, Table, ExportButtons, exportRows, type ExportFormat, labelKind, money, useLoad } from './shared';
+
+type Trend = {date:string;sales:string;purchases:string;expenses:string;production:string};
+type Summary = {
+  financial:{sales:string;returns:string;discounts:string;purchases:string;expenses:string;cogs:string|null;gross:string|null;net:string|null};
+  positions:{receivable:string;payable:string;customerCredits:string;supplierAdvances:string;cash:string;bank:string;invoiceCount:number;billCount:number};
+  stock:{quantity:string;tracked:number;low:number;valuation:string|null};
+  lowStock:{id:string;name:string;quantity:number;threshold:number}[];
+  trend:Trend[];expenses:{label:string;amount:string}[];cashFlow:{label:string;amount:string}[];
+};
+type Period = 'today'|'week'|'month'|'year'|'custom';
+const periods: {id:Period;name:string}[]=[{id:'today',name:'Today'},{id:'week',name:'This week'},{id:'month',name:'This month'},
+  {id:'year',name:'This year'},{id:'custom',name:'Custom'}];
+function startDate(period:Period,today:string) {
+  if(period==='today')return today;
+  if(period==='month')return today.slice(0,7)+'-01';
+  if(period==='year')return today.slice(0,4)+'-01-01';
+  const date=new Date(today+'T00:00:00Z');
+  date.setUTCDate(date.getUTCDate()-((date.getUTCDay()+6)%7));
+  return date.toISOString().slice(0,10);
+}
+function usePeriod() {
+  const [{period:selected,from,to},set]=useListState({period:'month',from:'',to:''});
+  const period=periods.find(p=>p.id===selected)?.id??'month';
+  const today=todayKarachi();
+  const range=period==='custom'?{from,to}:{from:startDate(period,today),to:today};
+  const filters=<div className="period-controls"><div role="group" aria-label="Reporting period" className="period-buttons">
+    {periods.map(p=><button key={p.id} type="button" aria-pressed={p.id===period} onClick={()=>set({period:p.id})}>{p.name}</button>)}
+  </div>{period==='custom'&&<DateFilter from={from} to={to} onChange={(from,to)=>set({from,to})}/>}</div>;
+
+  return {range,filters};
+}
+function useSummary(range:{from:string;to:string}) {
+  return useLoad(s=>resource<Summary>('/erp/reports/summary'+query(range),'GET',undefined,s),range.from+'/'+range.to);
+}
+function Sparkline({data,label}:{data:number[];label:string}) {
+  if(data.length<2)return null;
+  const max=Math.max(...data),min=Math.min(...data);
+  const points=data.map((n,i)=>`${3+i*114/(data.length-1)},${30-(n-min)*26/(max-min||1)}`).join(' ');
+  return <svg className="metric-spark" viewBox="0 0 120 36" role="img" aria-label={label+' over the selected period'}>
+    <polyline points={points} fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round"/>
+  </svg>;
+}
+function Metric({label,value,icon,detail,tone='green',href,series}: {label:string;value:string;icon:ReactNode;detail?:string;
+  tone?:'green'|'amber'|'blue'|'violet';href?:string;series?:number[]}) {
+  return <article className={'metric-card metric-'+tone}><div className="metric-top"><span>{href?<ActionLink variant="ghost" size="sm" to={href}>{label}<ArrowRight size={13}/></ActionLink>:label}</span>
+    <span className={'metric-icon '+tone}>{icon}</span></div>
+    <div className="metric-figure"><strong>{value}</strong>{series&&<Sparkline data={series} label={label}/>}</div>
+    {detail&&<span className="metric-detail">{detail}</span>}</article>;
+}
+function TrendChart({rows}: {rows:Trend[]}) {
+  const [{series},set]=useListState({series:'sales'});
+  const metric=series==='purchases'||series==='expenses'?series:'sales';
+  const setMetric=(series:string)=>set({series});
+  const [hover,setHover]=useState<Trend>();
+  const visible=rows.slice(-35);
+  const highest=Math.max(1,...visible.map(r=>Math.abs(Number(r[metric]))));
+  const text=metric==='sales'?'Sales':metric==='purchases'?'Purchases':'Expenses';
+  return <Panel title="Business trends"><div className="chart-toolbar"><div className="chart-options" role="group" aria-label="Chart series">
+    {(['sales','purchases','expenses'] as const).map(key=><button type="button" aria-pressed={key===metric} key={key} onClick={()=>{setMetric(key);setHover(undefined);}}>{labelKind(key)}</button>)}
+  </div>{hover&&<output className="chart-tooltip">{hover.date} · {money(hover[metric])}</output>}</div>{visible.length?<><div className="trend-chart" role="group" aria-label={text+' by transaction date'}>
+    {visible.map(r=><button className="trend-column" type="button" key={r.date} onMouseEnter={()=>setHover(r)} onFocus={()=>setHover(r)} onClick={()=>setHover(r)} aria-label={r.date+' · '+money(r[metric])}><span className={'trend-bar '+(Number(r[metric])<0?'negative':'')}
+      style={{height:Math.max(Number(r[metric])===0?1:3,Math.abs(Number(r[metric]))/highest*100)+'%'}} aria-hidden="true"/></button>)}
+    </div><div className="chart-axis"><span>{visible[0].date}</span><span>{visible.at(-1)?.date}</span></div>
+    {rows.length>visible.length&&<small>Showing the latest {visible.length} active dates in the selected period.</small>}
+  </>:<div className="chart-empty"><CircleDollarSign size={24}/><p>Sales, purchases and expenses will appear here after posting.</p></div>}</Panel>;
+}
+function Breakdown({rows,title}: {rows:Summary['expenses'];title:string}) {
+  const max=Math.max(1,...rows.map(r=>Math.abs(Number(r.amount))));
+  return <Panel title={title}>{rows.length?<div className="expense-bars">{rows.slice(0,8).map(r=><div key={r.label}><div><span>{r.label}</span><strong>{money(r.amount)}</strong></div>
+    <span className="expense-track"><i style={{width:Math.abs(Number(r.amount))/max*100+'%'}}/></span></div>)}</div>
+    :<div className="chart-empty"><Receipt size={24}/><p>No expense entries for this period.</p></div>}</Panel>;
+}
+
+export function Dashboard() {
+  const {range,filters}=usePeriod();
+  const load=useSummary(range);
+  return <section className="dashboard"><PageHeader title="Overview" description="Sales, cash and factory operations" actions={<ActionLink variant="primary" to="/sales/new">New invoice <ArrowRight size={16}/></ActionLink>}/>
+    {filters}
+    <Result load={load}>{({financial:f,positions:p,stock:s,lowStock,trend,expenses})=><>
+      <article className="finance-hero">
+        <header><span><CircleDollarSign size={17}/> Net profit estimate</span><ActionLink size="sm" to={'/profit-loss'+query({period:'custom',...range})}>Profit &amp; loss <ArrowRight size={14}/></ActionLink></header>
+        <strong className={f.net?.startsWith('-')?'bad':undefined}>{money(f.net)}</strong>
+        <p>{f.net===null?'A posted sale is missing a unit cost for this period.':'Based on standard unit costs at the time of posting.'}</p>
+        <dl><div><dt>Net sales</dt><dd>{money(f.sales)}</dd></div><div><dt>Estimated cost of goods sold</dt><dd>{money(f.cogs)}</dd></div>
+          <div><dt>Operating expenses</dt><dd>{money(f.expenses)}</dd></div></dl>
+      </article>
+      <div className="metric-grid metric-overview">
+        <Metric label="Net sales" value={money(f.sales)} icon={<ArrowUpRight size={18}/>} href={'/sales'+query(range)} series={trend.map(row=>Number(row.sales))}/>
+        <Metric label="Purchases" value={money(f.purchases)} icon={<ShoppingCart size={18}/>} tone="blue" href={'/purchases'+query(range)} series={trend.map(row=>Number(row.purchases))}/>
+        <Metric label="Operating expenses" value={money(f.expenses)} icon={<ArrowDownLeft size={18}/>} tone="amber" href={'/expenses'+query(range)} series={trend.map(row=>Number(row.expenses))}/>
+      </div>
+      <div className="dashboard-charts"><TrendChart rows={trend}/><Breakdown rows={expenses} title="Expenses by category"/></div>
+      <div className="metric-grid">
+        <Metric href="/reports?group=customer-balances" label="Customer receivables" value={money(p.receivable)} icon={<Receipt size={18}/>} detail={p.invoiceCount+' outstanding invoices'}/>
+        <Metric href="/reports?group=supplier-balances" label="Supplier payables" value={money(p.payable)} icon={<ShoppingCart size={18}/>} tone="amber" detail={p.billCount+' outstanding bills'}/>
+        <Metric label="Cash balance" value={money(p.cash)} icon={<Wallet size={18}/>} tone="green"/>
+        <Metric label="Bank balance" value={money(p.bank)} icon={<Landmark size={18}/>} tone="blue"/>
+      </div>
+      <div className="dashboard-charts">
+        <Panel title="Factory operations"><div className="operation-metrics">
+          <Metric label="Units produced" value={trend.reduce((sum,r)=>sum+BigInt(r.production),0n).toLocaleString('en-PK')} icon={<Factory size={18}/>} detail="Selected period"/>
+          <Metric label="Units on hand" value={BigInt(s.quantity).toLocaleString('en-PK')} icon={<Boxes size={18}/>} tone="blue" detail={s.tracked+' tracked products'}/>
+        </div><div className="checks"><div><span>Stock valuation estimate</span><strong>{money(s.valuation)}</strong></div><div><span>Gross profit estimate</span><strong>{money(f.gross)}</strong></div></div></Panel>
+        <Panel title="Low stock"><Status tone={s.low?'warning':'success'}>{s.low} products below or at threshold</Status>
+          {lowStock.length?<Table rows={lowStock} rowHref={r=>'/products/'+r.id} columns={[{key:'name',label:'Product',render:r=>r.name},
+            {key:'qty',label:'On hand',render:r=>r.quantity},{key:'threshold',label:'Threshold',render:r=>r.threshold}]}/>
+            :<p>Products appear here when their recorded quantity reaches a configured threshold.</p>}
+        </Panel>
+      </div>
+    </>}</Result>
+  </section>;
+}
+
+function FinanceResults({summary,profit}: {summary:Summary;profit:boolean}) {
+  const f=summary.financial;
+  const p=summary.positions;
+  const fields=profit?[['Net sales',f.sales],['Sales returns',f.returns],['Discounts, net of returns',f.discounts],
+    ['Estimated cost of goods sold',f.cogs],['Estimated gross profit',f.gross],['Operating expenses',f.expenses],['Estimated net profit',f.net]]
+    :[['Net sales',f.sales],['Net purchases',f.purchases],['Operating expenses',f.expenses],['Customer receivables',p.receivable],
+      ['Customer credits',p.customerCredits],['Supplier payables',p.payable],['Supplier advances',p.supplierAdvances],['Cash',p.cash],['Bank',p.bank],
+      ['Stock valuation estimate',summary.stock.valuation]];
+  return <><dl className="checks">{fields.map(([label,value])=><div key={label}><dt>{label}</dt><dd>{money(value)}</dd></div>)}</dl>
+    {profit&&<p>Estimated cost uses the direct standard unit cost saved when each invoice was issued. {f.cogs===null?'Cost and profit are unavailable because at least one sale or return in the period lacks a recorded cost.':''}</p>}
+    {!profit&&<><h2>Cash flow by posting type</h2><Table rows={summary.cashFlow.map(r=>({...r,id:r.label}))} columns={[
+      {key:'category',label:'Posting',render:r=>labelKind(r.label)},{key:'amount',label:'Net amount',render:r=>money(r.amount)},
+    ]}/></>}
+  </>;
+}
+const groups=[
+  ['customer-sales','Sales by customer'],['product-sales','Sales by product'],['supplier-purchases','Purchases by supplier'],
+  ['product-production','Production by product'],['employee-production','Production by employee'],
+  ['customer-balances','Customer balances'],['supplier-balances','Supplier balances'],
+] as const;
+type Group = typeof groups[number][0];
+type ReportRow={id:string;name:string;amount:string};
+function ReportBreakdown({range}: {range:{from:string;to:string}}) {
+  const [{group:selected,search,order,reportPage:number,reportSize:size},set]=useListState({group:'customer-sales',search:'',order:'value',reportPage:1,reportSize:20});
+  const group=groups.find(g=>g[0]===selected)?.[0]??'customer-sales';
+  const [busy,setBusy]=useState(false),[error,setError]=useState(false);
+  function destination(row:ReportRow) {
+    if(group==='product-sales')return '/products/'+row.id;
+    if(group==='customer-sales')return '/sales'+query({party:row.id,...range});
+    if(group==='supplier-purchases')return '/purchases'+query({party:row.id,...range});
+    if(group==='product-production')return '/production'+query({product:row.id,...range});
+    if(group==='employee-production')return '/production'+query({employee:row.id,...range});
+    return (group==='customer-balances'?'/customer-ledgers':'/supplier-ledgers')+query({party:row.id,to:range.to});
+  }
+  const filter={group,search,order,...range};
+  const path='/erp/reports/breakdown';
+  const load=useLoad(s=>page<ReportRow>(path+query({...filter,page:number,pageSize:size}),s),JSON.stringify([filter,number,size]));
+  const quantity=group.includes('production');
+  async function download(format:ExportFormat) {
+    setBusy(true);setError(false);
+    try{
+      const rows:ReportRow[]=[];
+      for(let p=1;;p++){
+        const result=await page<ReportRow>(path+query({...filter,page:p,pageSize:100}));
+        rows.push(...result.data);
+        if(p>=result.meta.totalPages)break;
+      }
+      await exportRows(format,group,['Name',quantity?'Quantity':'Amount (PKR)'],rows.map(r=>[r.name,r.amount]));
+    }catch{setError(true);}finally{setBusy(false);}
+  }
+  return <Panel title="Business breakdowns"><FilterBar active={!!search||order!=='value'} onClear={()=>set({search:'',order:'value',reportPage:1})}>
+    <label className="ui-field">Report<select value={group} onChange={e=>set({group:e.target.value,reportPage:1})}>
+      {groups.map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
+    <SearchInput label="Search name" value={search} onChange={search=>set({search,reportPage:1})}/>
+    <label className="ui-field">Sort by<select value={order} onChange={e=>set({order:e.target.value,reportPage:1})}>
+      <option value="value">Highest value</option><option value="name">Name</option></select></label>
+    <ExportButtons disabled={!load.data?.meta.total} busy={busy} download={format=>void download(format)}/>
+  </FilterBar>
+    {group==='product-sales'&&<p>Product totals include line rates before invoice-level discounts and charges.</p>}
+    {group.endsWith('balances')&&<p>Balances include all entries through the end date.</p>}
+    {error&&<Notice tone="danger">Could not export the report.</Notice>}
+    <Result load={load}>{result=><><Table rows={result.data} rowHref={destination} columns={[{key:'name',label:'Name',render:r=>r.name},
+      {key:'value',label:quantity?'Quantity':'Value',render:r=>quantity?r.amount:money(r.amount)}]}/>
+      <Pager meta={result.meta} change={(reportPage,reportSize)=>set({reportPage,reportSize})}/></>}</Result>
+  </Panel>;
+}
+
+export function Reports({profit=false}: {profit?:boolean}) {
+  const {range,filters}=usePeriod();
+  const load=useSummary(range);
+  const heading=profit?'Profit & loss':'Reports';
+  return <section><PageHeader title={heading} actions={load.data&&<PrintButton label="Print financial summary"/>}/>
+    {filters}
+    <Result load={load}>{summary=><Document title={profit?heading:'Financial and cash flow summary'}>
+      <p>{range.from||'First transaction'} to {range.to||'today'} · PKR</p><FinanceResults summary={summary} profit={profit}/>
+    </Document>}</Result>
+    {!profit&&<>
+      <ReportBreakdown key={range.from+'/'+range.to} range={range}/>
+      <Panel title="Operational records"><div className="report-links">
+        {[
+          ['/sales','Sales invoices'],['/sales/receipts','Invoice receipts'],['/customer-payments','General customer payments'],
+          ['/purchases','Purchase bills'],['/supplier-payments','Supplier payments'],['/finished-stock','Inventory and movements'],
+          ['/production','Production records'],['/expenses','Expense records'],['/accounts','Account statements'],
+        ].map(([href,label])=><ActionLink key={href} to={href}>{label}<ArrowRight size={15}/></ActionLink>)}
+      </div></Panel>
+    </>}
+  </section>;
+}

@@ -27,7 +27,7 @@ test('live authorization: both roles, explicit permissions, fresh role changes a
     const [admin,owner]=[await login(emails[0]),await login(emails[1])];
     const get=(path,cookie)=>fetch(base+path,{headers:cookie?{Cookie:cookie}:{}});
     assert.equal((await get('/access/users/summary')).status,401);
-    for(const [cookie,role,expected] of [[admin,'SUPER_ADMIN',['account.read.self','users.read', 'products.read', 'products.write', 'customers.read', 'customers.write', 'suppliers.read', 'suppliers.write','sales.read','sales.write','stock.read','stock.write']],[owner,'OWNER',['account.read.self', 'products.read', 'products.write', 'customers.read', 'customers.write', 'suppliers.read', 'suppliers.write','sales.read','sales.write','stock.read','stock.write']]]) {
+    for(const [cookie,role,expected] of [[admin,'SUPER_ADMIN',['account.read.self','users.read', 'users.write', 'products.read', 'products.write', 'customers.read', 'customers.write', 'suppliers.read', 'suppliers.write','sales.read','sales.write','stock.read','stock.write','erp.read','erp.write']],[owner,'OWNER',['account.read.self', 'products.read', 'products.write', 'customers.read', 'customers.write', 'suppliers.read', 'suppliers.write','sales.read','sales.write','stock.read','stock.write','erp.read','erp.write']]]) {
       const result=await get('/access/me',cookie); assert.equal(result.status,200); assert.equal(result.headers.get('cache-control'),'no-store'); assert.deepEqual(await result.json(),{data:{role,permissions:expected}});
       assert.equal((await get('/auth/me',cookie)).status,200);
     }

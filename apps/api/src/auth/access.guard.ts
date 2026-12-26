@@ -4,7 +4,7 @@ import { ApiError } from '../common/http/api-error.js';
 import { ACCESS, type AccessPolicy, type AuthenticatedRequest } from './access.decorators.js';
 import { hasPermissions, permissionsFor } from './access-policy.js';
 import { AuthService } from './auth.service.js';
-import { readSessionCookie, requireTrustedWrite } from './session.js';
+import { isNativeClient, readCredential, requireTrustedWrite } from './session.js';
 
 @Injectable()
 export class AccessGuard implements CanActivate {
@@ -15,10 +15,12 @@ export class AccessGuard implements CanActivate {
     const request = ctx.switchToHttp().getRequest<AuthenticatedRequest>();
     const response = ctx.switchToHttp().getResponse<{ setHeader(name: string, value: string): void }>();
     // Apply CSRF checks even on explicitly public controller writes (login/logout).
-    if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method ?? '')) requireTrustedWrite(request);
+    // A native client carries no ambient browser credential, so it is not subject to
+    // the CSRF threat model this check defends against and is exempt entirely.
+    if (!isNativeClient(request) && !['GET', 'HEAD', 'OPTIONS'].includes(request.method ?? '')) requireTrustedWrite(request);
     if (policy?.kind === 'public') return true;
     response.setHeader('Cache-Control', 'no-store');
-    const identity = await this.auth.me(readSessionCookie(request));
+    const identity = await this.auth.me(readCredential(request));
     // An unclassified route is denied even to a valid Super Admin.
     if (policy?.kind !== 'authenticated' || permissionsFor(identity.data.role).length === 0 ||
         (policy.roles !== undefined && !policy.roles.includes(identity.data.role)) ||
