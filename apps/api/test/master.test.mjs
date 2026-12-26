@@ -3,18 +3,18 @@ import assert from 'node:assert/strict';
 import { productSchema,partySchema,productUpdateSchema,statusSchema,listSchema,literalSearch } from '../dist/masters/master.schemas.js';
 import { permissionsFor,hasPermissions } from '../dist/auth/access-policy.js';
 import { createApp } from '../dist/app.js';
-const good={code:' hd-01 ',name:' 10 L Can ',material:'HDPE',cansPerBundle:12,pieceworkRate:'1.2'};
-test('product validation canonicalizes codes, preserves exact money and rejects unsafe values',()=>{
- assert.deepEqual(productSchema.parse(good),{code:'HD-01',name:'10 L Can',material:'HDPE',cansPerBundle:12,pieceworkRate:'1.20',notes:''});
- for(const bad of [{code:'a b'},{name:' '},{material:'UNKNOWN'},{cansPerBundle:0},{cansPerBundle:1.5},{cansPerBundle:'12'},{pieceworkRate:1.2},{pieceworkRate:'-1'},{pieceworkRate:'1.001'},{pieceworkRate:'1000000000000'},{isActive:false},{revision:1}])assert.equal(productSchema.safeParse({...good,...bad}).success,false,JSON.stringify(bad));
+const good={name:' 10 L Can ',size:' 10 L ',sellingPrice:'1.2',lowStockThreshold:12};
+test('product validation accepts names without codes, preserves exact money and rejects unsafe values',()=>{
+ assert.deepEqual(productSchema.parse(good),{name:'10 L Can',size:'10 L',sellingPrice:'1.20',lowStockThreshold:12,costPrice:null,notes:''});
+ for(const bad of [{code:'a b'},{name:' '},{material:'UNKNOWN'},{lowStockThreshold:-1},{lowStockThreshold:1.5},{lowStockThreshold:'12'},{sellingPrice:1.2},{sellingPrice:'-1'},{sellingPrice:'1.001'},{sellingPrice:'1000000000000'},{isActive:false},{revision:1}])assert.equal(productSchema.safeParse({...good,...bad}).success,false,JSON.stringify(bad));
  assert.equal(productUpdateSchema.safeParse({...good,revision:1}).success,true);
  assert.equal(productUpdateSchema.safeParse(good).success,false);
  assert.equal(statusSchema.safeParse({revision:0,isActive:false}).success,false);
 });
 test('party records, pagination and search accept only explicitly supported values',()=>{
- assert.deepEqual(partySchema.parse({code:'c-1',name:'Party'}),{code:'C-1',name:'Party',notes:'',contactName:'',phone:'',email:'',address:'',city:''});
- assert.equal(partySchema.safeParse({code:'c-1',name:'Party',email:'invalid'}).success,false);
- assert.equal(partySchema.safeParse({code:'c-1',name:'Party',balance:100}).success,false);
+ assert.deepEqual(partySchema.parse({name:'Party'}),{name:'Party',notes:'',contactName:'',phone:'',email:'',address:'',city:''});
+ assert.equal(partySchema.safeParse({name:'Party',email:'invalid'}).success,false);
+ assert.equal(partySchema.safeParse({name:'Party',balance:100}).success,false);
  assert.deepEqual(listSchema.parse({}),{page:1,pageSize:20,search:'',status:'active',sort:'name',direction:'asc'});
  for(const bad of [{page:'0'},{pageSize:'101'},{sort:'passwordHash'},{direction:'random'},{status:'deleted'},{unknown:'yes'}])assert.equal(listSchema.safeParse(bad).success,false);
  assert.equal(literalSearch('a_%\\b'),'a\\_\\%\\\\b');
@@ -38,7 +38,7 @@ test('real HTTP denies anonymous master access, untrusted writes, and documents 
     assert.equal((await fetch(base+path,{method,headers:{'Content-Type':'application/json'},body:'{}'})).status,403);
     assert.equal((await fetch(base+path,{method,headers,body:'{}'})).status,401);
    }
-   for(const [method,path] of [['get',root],['post',root],['get',root+'/{id}'],['patch',root+'/{id}'],['patch',root+'/{id}/status']])assert.deepEqual(doc.paths['/api/v1'+path][method].security,[{session:[]}]);
+   for(const [method,path] of [['get',root],['post',root],['get',root+'/{id}'],['patch',root+'/{id}'],['patch',root+'/{id}/status']])assert.deepEqual(doc.paths['/api/v1'+path][method].security,[{bearer:[]},{session:[]}]);
   }
  }finally{try{await app?.close();}finally{if(old===undefined)delete process.env.DATABASE_URL;else process.env.DATABASE_URL=old;}}
 });

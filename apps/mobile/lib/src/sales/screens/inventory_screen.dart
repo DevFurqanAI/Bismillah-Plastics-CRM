@@ -1,0 +1,184 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../common/business_date.dart';
+import '../../common/widgets/app_shell.dart';
+import '../../common/widgets/async_view.dart';
+import '../../common/widgets/paged_list.dart';
+import '../sales_models.dart';
+import '../sales_repository.dart';
+
+class InventoryScreen extends ConsumerWidget {
+  const InventoryScreen({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final listing = ref.watch(stockListProvider);
+    final query = ref.watch(stockQueryProvider);
+
+    return AppShell(
+      title: 'Inventory',
+      body: switch (listing) {
+        AsyncError(:final error) => ErrorState(
+          error: error,
+          onRetry: () => ref.read(stockListProvider.notifier).refresh(),
+        ),
+        AsyncData(:final value) => PagedListView<StockLevel>(
+          state: value,
+          header: ListFilterBar(
+            query: query,
+            total: value.total,
+            searchHint: 'Search products…',
+            onChanged: (next) =>
+                ref.read(stockQueryProvider.notifier).update(next),
+          ),
+          filtered: query.search.isNotEmpty || query.status != 'active',
+          emptyTitle: 'No products tracked',
+          // Inventory follows the product list and has no create action of its
+          // own, so point at the place a product is actually added.
+          emptyMessage:
+              'Stock appears here once a product exists. Add one '
+              'from Products.',
+          emptyAction: FilledButton.tonal(
+            onPressed: () => context.push('/products'),
+            child: const Text('Go to products'),
+          ),
+          onRefresh: () => ref.read(stockListProvider.notifier).refresh(),
+          onLoadMore: () => ref.read(stockListProvider.notifier).loadMore(),
+          itemBuilder: (context, level) => _StockTile(level: level),
+        ),
+        _ => const Center(child: CircularProgressIndicator()),
+      },
+    );
+  }
+}
+
+class _StockTile extends StatelessWidget {
+  const _StockTile({required this.level});
+
+  final StockLevel level;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return ListTile(
+      onTap: () => showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        showDragHandle: true,
+        builder: (_) => _MovementsSheet(level: level),
+      ),
+      title: Text(
+        level.name,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontWeight: FontWeight.w500),
+      ),
+      subtitle: level.lowStockThreshold == null
+          ? const Text('No low-stock alert set')
+          : Text('Alert at ${level.lowStockThreshold}'),
+      trailing: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Text(
+            '${level.quantity}',
+            style: TextStyle(
+              fontWeight: FontWeight.w700,
+              fontSize: 16,
+              color: level.isLow ? scheme.error : null,
+            ),
+          ),
+          if (level.isLow)
+            Text('Low', style: TextStyle(fontSize: 11, color: scheme.error)),
+        ],
+      ),
+    );
+  }
+}
+
+/// Recent stock movements for one product.
+class _MovementsSheet extends ConsumerWidget {
+  const _MovementsSheet({required this.level});
+
+  final StockLevel level;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final movements = ref.watch(movementsProvider(level.id));
+    final theme = Theme.of(context);
+
+    return SizedBox(
+      height: MediaQuery.sizeOf(context).height * 0.7,
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(level.name, style: theme.textTheme.titleMedium),
+                ),
+                Text(
+                  '${level.quantity} in stock',
+                  style: theme.textTheme.bodySmall,
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1),
+          Expanded(
+            child: switch (movements) {
+              AsyncError(:final error) => ErrorState(
+                error: error,
+                onRetry: () => ref.invalidate(movementsProvider(level.id)),
+              ),
+              AsyncData(:final value) when value.data.isEmpty =>
+                const EmptyState(
+                  title: 'No movements yet',
+                  message: 'Stock changes will appear here.',
+                ),
+              AsyncData(:final value) => ListView.builder(
+                itemCount: value.data.length,
+                itemBuilder: (context, index) {
+                  final movement = value.data[index];
+                  final adds = movement.quantity > 0;
+                  return ListTile(
+                    dense: true,
+                    title: Text(_label(movement.kind)),
+                    subtitle: Text(
+                      '${BusinessDate.display(movement.date)}'
+                      '${movement.notes.isNotEmpty ? ' · ${movement.notes}' : ''}',
+                    ),
+                    trailing: Text(
+                      '${adds ? '+' : ''}${movement.quantity}',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        color: adds
+                            ? theme.colorScheme.primary
+                            : theme.colorScheme.error,
+                      ),
+                    ),
+                  );
+                },
+              ),
+              _ => const Center(child: CircularProgressIndicator()),
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  static String _label(String kind) => switch (kind) {
+    'OPENING' => 'Opening stock',
+    'PURCHASE' => 'Purchase received',
+    'SALE' => 'Sold',
+    'SALE_RETURN' => 'Returned from sale',
+    'PRODUCTION' => 'Produced',
+    'ADJUSTMENT' => 'Adjustment',
+    'DAMAGE' => 'Damaged',
+    'REVERSAL' => 'Reversal',
+    _ => kind,
+  };
+}

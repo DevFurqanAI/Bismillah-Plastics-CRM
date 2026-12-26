@@ -1,3 +1,51 @@
+# Changelog
+
+## 0.8.2-dev.1 — backend stabilization and mobile readiness
+
+- Unified invoice reversal with the business-transaction reversal model: a posted invoice is now
+  reversed by inserting a linked row (`reversesId`) instead of mutating the original in place, and
+  the `party_entries` view uses one generic sign-flip rule. Draft cancellation is unchanged.
+- Fixed dashboard and report SQL that still assumed the old cancellation model, which would have
+  double-counted sales and suppressed COGS for any period containing a reversed invoice.
+- Purchase bill `outstanding` and `status` are now computed server-side instead of in the browser,
+  so a native client does not reimplement payment arithmetic.
+- Added native (Flutter) authentication: bearer tokens alongside the existing web session cookie,
+  a `clientType` on sessions, 30-day renewable native sessions with `POST /auth/session/renew`, and
+  a CSRF exemption scoped to clients sending `X-BP-Client: native`. Web authentication, mandatory
+  MFA and web CSRF protection are unchanged.
+- Documented every endpoint in OpenAPI 3.1 with request schemas derived from the same Zod schemas
+  used for validation, documented query parameters, and a standard error envelope. Exported as
+  `openapi-v1.json` via `npm run openapi:export`, guarded by a contract test that fails if the
+  committed file drifts from the implementation.
+- Added the Flutter mobile integration guide with request and response examples captured from a
+  live server.
+- Dropped dead schema: the unused `SalesRequest` model and the legacy code, material, bundle and
+  piecework columns left over from the pre-v0.8 model.
+- Expanded tests: pure-function and HTTP coverage for the ERP module, register update and
+  optimistic-concurrency paths, all seven report breakdown groupings cross-checked against ledger
+  balances, native authentication end to end, and API contract tests. 64 automated tests pass:
+  35 backend unit, 19 frontend, and 10 live PostgreSQL integration tests.
+- Four additive migrations. Production configuration remains out of scope.
+
+## 0.8.1-dev.1
+
+- Replaced two-field record selectors with a searchable, keyboard-operated combobox.
+- Added full-row record navigation, contextual actions, responsive list cards, and restoration of filter, pagination, sort, scroll and row-focus state.
+- Rebuilt the shared workspace styling, financial hero, action hierarchy, date and search controls, loading states, notifications and confirmation dialogs.
+- Added narrowly scoped read filters and sorts, plus navigation-state and integration regression coverage.
+- Retained the v0.8.0 schema, migrations and transaction posting behavior. See the UI review for detailed limitations.
+
+## 0.8.0-dev.1
+
+- Replaced required master-record codes, product material classification, packaging units and piecework rates in active business workflows with names, unit quantities and unit prices.
+- Added draft and posted sales and purchases, discounts, additional charges, account-linked payments, opening party balances and controlled reversals.
+- Added employees, production, inventory adjustments and damage, cash and bank accounts, owner movements, transfers, expenses and categories.
+- Added SQL-derived ledger and account balances, dashboard charts, financial estimates, filtered CSV and Excel exports, and branded printable documents.
+- Reworked the workspace with a responsive grouped sidebar, command palette, profile access, period controls and reusable transaction forms.
+- Added role-restricted user administration, password change with password and fresh MFA verification, session revocation and administrative audit history.
+- Added three migrations and live PostgreSQL tests. Preserved the seven existing migrations and the existing account/MFA data model.
+- Development scope includes full reversals and direct standard-cost estimates. See the installation, verification and limitations documents for evaluation.
+
 # v0.7.0 — B.4/B.5 sales, pricing and stock candidate
 
 - Add customer prices, finished stock, movements, invoices, lines, receipts and idempotency records with additive migration.

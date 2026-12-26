@@ -7,7 +7,7 @@ import { ACCESS } from '../dist/auth/access.decorators.js';
 import { createApp } from '../dist/app.js';
 
 test('permission registry uses explicit role allowlists and rejects unknown values', () => {
-  assert.deepEqual(permissionsFor('OWNER'), ['account.read.self', 'products.read', 'products.write', 'customers.read', 'customers.write', 'suppliers.read', 'suppliers.write','sales.read','sales.write','stock.read','stock.write']);
+  assert.deepEqual(permissionsFor('OWNER'), ['account.read.self', 'products.read', 'products.write', 'customers.read', 'customers.write', 'suppliers.read', 'suppliers.write','sales.read','sales.write','stock.read','stock.write','erp.read','erp.write']);
   assert.equal(hasPermissions('SUPER_ADMIN', ['account.read.self','users.read']), true);
   assert.equal(hasPermissions('OWNER', ['account.read.self','users.read']), false);
   for (const role of ['unknown','constructor','__proto__']) assert.deepEqual(permissionsFor(role), []);
@@ -52,7 +52,7 @@ test('real HTTP protects access endpoints without a database and documents cooki
     assert.equal((await fetch(base+'/health')).status,200);
     const doc=await (await fetch(base+'/docs-json')).json();
     assert.equal(doc.components.securitySchemes.session.name,'bp_dev_session');
-    for(const path of ['/auth/me','/access/me','/access/users/summary']) assert.deepEqual(doc.paths['/api/v1'+path].get.security,[{session:[]}]);
+    for(const path of ['/auth/me','/access/me','/access/users/summary']) assert.deepEqual(doc.paths['/api/v1'+path].get.security,[{bearer:[]},{session:[]}]);
     assert.equal((await fetch(base+'/auth/logout',{method:'POST'})).status,403);
   } finally { try { await app?.close(); } finally { if(old===undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL=old; } }
 });

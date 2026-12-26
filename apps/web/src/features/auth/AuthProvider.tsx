@@ -3,27 +3,42 @@ import type { ReactNode } from 'react';
 import { AuthError, loadSession, request, parseChallenge, parseRecoveryCodes, type Challenge } from './auth-api';
 type Session = Awaited<ReturnType<typeof loadSession>>;
 type State = { kind:'checking'|'guest'|'unavailable'|'logout-unconfirmed' } | { kind:'ready'; session:Session } | {kind:'mfa'; challenge:Challenge};
-type Context = { state:State; busy:boolean; message:string; refresh:()=>Promise<void>; login:(email:string,password:string)=>Promise<void>; logout:()=>Promise<void>; verify:(code:string)=>Promise<void>; recover:(code:string)=>Promise<void>; generateRecovery:(password:string,code:string)=>Promise<string[]>; cancel:()=>Promise<void> };
+type Context = { state:State; busy:boolean; message:string; refresh:(silent?:boolean)=>Promise<void>; login:(email:string,password:string)=>Promise<void>; logout:()=>Promise<void>; verify:(code:string)=>Promise<void>; recover:(code:string)=>Promise<void>; generateRecovery:(password:string,code:string)=>Promise<string[]>; cancel:()=>Promise<void> };
 const AuthContext = createContext<Context|null>(null);
 export function useAuth() { const value=useContext(AuthContext); if (!value) throw new Error('Missing AuthProvider'); return value; }
 export function AuthProvider({children}:{children:ReactNode}) {
   const [state,setState]=useState<State>({kind:'checking'});
   const [busy,setBusy]=useState(false); const [message,setMessage]=useState('');
   const running=useRef(false); const generation=useRef(0);
-  const refresh=useCallback(async()=>{
+  /// `silent` revalidates without tearing the workspace down.
+  ///
+  /// The visible 'checking' state unmounts the whole workspace, which discards
+  /// every half-filled form. That is right on first load, where there is
+  /// nothing to lose, and wrong on a focus or expiry check, which fire while
+  /// someone is mid-invoice. A silent pass keeps the current session on screen
+  /// until a result arrives: a 401 still signs them out immediately, and a
+  /// transport failure is left to the next real request to report, because
+  /// being unable to reach the API grants no access on its own.
+  const refresh=useCallback(async(silent=false)=>{
     if(running.current) return;
     running.current=true; const id=++generation.current;
-    setState({kind:'checking'}); setMessage('');
+    if(!silent) setState({kind:'checking'});
+    setMessage('');
     try { const session=await loadSession(); if(id===generation.current) setState({kind:'ready',session}); }
-    catch(e){ if(id===generation.current) {setState({kind:e instanceof AuthError && e.status===401?'guest':'unavailable'}); if(!(e instanceof AuthError && e.status===401)) setMessage('Unable to verify your session. Check the API and retry.');} }
+    catch(e){
+      const expired=e instanceof AuthError && e.status===401;
+      if(id!==generation.current || (silent && !expired)) return;
+      setState({kind:expired?'guest':'unavailable'});
+      if(!expired) setMessage('Unable to verify your session. Check the API and retry.');
+    }
     finally {running.current=false;}
   },[]);
   useEffect(()=>{void refresh();},[refresh]);
   useEffect(()=>{
     if(state.kind!=='ready') return;
-    const expire=()=>{if(Date.now()>=Date.parse(state.session.identity.expiresAt)) void refresh();};
+    const expire=()=>{if(Date.now()>=Date.parse(state.session.identity.expiresAt)) void refresh(true);};
     const timer=window.setInterval(expire,1000);
-    const focus=()=>{if(document.visibilityState==='visible') void refresh();};
+    const focus=()=>{if(document.visibilityState==='visible') void refresh(true);};
     document.addEventListener('visibilitychange',focus);
     return()=>{clearInterval(timer);document.removeEventListener('visibilitychange',focus);};
   },[state,refresh]);

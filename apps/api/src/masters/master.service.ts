@@ -9,7 +9,7 @@ function stale(): never { throw new ApiError('STALE_RECORD','This record has cha
 function queryParts(query:ListQuery) {
   const search = {contains:literalSearch(query.search),mode:'insensitive' as const};
   return {search, active:query.status==='all'?{}:{isActive:query.status==='active'},
-    orderBy:[query.sort==='code'?{code:query.direction}:query.sort==='updatedAt'?{updatedAt:query.direction}:{name:query.direction},{id:'asc' as const}], ...paginationOffset(query)};
+    orderBy:[query.sort==='updatedAt'?{updatedAt:query.direction}:{name:query.direction},{id:'asc' as const}], ...paginationOffset(query)};
 }
 @Injectable()
 export class MasterService {
@@ -17,12 +17,12 @@ export class MasterService {
 
   async productList(query:ListQuery) {
     const db=this.database.requireClient(), q=queryParts(query);
-    const where={...q.active,...(query.search?{OR:[{code:q.search},{name:q.search}]}:{})};
-    const [rows,total]=await db.$transaction([db.product.findMany({where,orderBy:q.orderBy,skip:q.skip,take:q.take}),db.product.count({where})],{isolationLevel:'RepeatableRead'});
+    const where={...q.active,...(query.search?{OR:[{name:q.search}]}:{})};
+    const [rows,total]=await db.$transaction([db.product.findMany({where,include:{stock:{select:{quantity:true}}},orderBy:q.orderBy,skip:q.skip,take:q.take}),db.product.count({where})],{isolationLevel:'RepeatableRead'});
     return paginated(rows,query,total);
   }
   async productGet(id:string) {
-    const row=await this.database.requireClient().product.findUnique({where:{id}});
+    const row=await this.database.requireClient().product.findUnique({where:{id},include:{stock:{select:{quantity:true}}}});
     return single(row??missing());
   }
   async productCreate(data:ProductInput) { return single(await this.database.requireClient().product.create({data})); }
@@ -30,8 +30,6 @@ export class MasterService {
     const {revision,...data}=input;
     return this.database.requireClient().$transaction(async tx=>{
       await tx.$queryRaw`SELECT id FROM products WHERE id=${id}::uuid FOR UPDATE`;
-      const stock=await tx.finishedStock.findUnique({where:{productId:id}});
-      if(stock&&stock.cansPerBundle!==data.cansPerBundle)throw new ApiError('PACKAGING_LOCKED','Bundle size is locked after stock registration. Use a new product code for a different bundle size.',409);
       const changed=await tx.product.updateMany({where:{id,revision},data:{...data,revision:{increment:1}}});
       if(!changed.count) { if(!await tx.product.findUnique({where:{id},select:{id:true}})) missing(); stale(); }
       return single(await tx.product.findUniqueOrThrow({where:{id}}));
@@ -47,7 +45,7 @@ export class MasterService {
 
   async customerList(query:ListQuery) {
     const db=this.database.requireClient(), q=queryParts(query);
-    const where={...q.active,...(query.search?{OR:[{code:q.search},{name:q.search}, {phone:q.search}, {contactName:q.search}, {city:q.search}]}:{})};
+    const where={...q.active,...(query.search?{OR:[{name:q.search}, {phone:q.search}, {contactName:q.search}, {city:q.search}]}:{})};
     const [rows,total]=await db.$transaction([db.customer.findMany({where,orderBy:q.orderBy,skip:q.skip,take:q.take}),db.customer.count({where})],{isolationLevel:'RepeatableRead'});
     return paginated(rows,query,total);
   }
@@ -74,7 +72,7 @@ export class MasterService {
 
   async supplierList(query:ListQuery) {
     const db=this.database.requireClient(), q=queryParts(query);
-    const where={...q.active,...(query.search?{OR:[{code:q.search},{name:q.search}, {phone:q.search}, {contactName:q.search}, {city:q.search}]}:{})};
+    const where={...q.active,...(query.search?{OR:[{name:q.search}, {phone:q.search}, {contactName:q.search}, {city:q.search}]}:{})};
     const [rows,total]=await db.$transaction([db.supplier.findMany({where,orderBy:q.orderBy,skip:q.skip,take:q.take}),db.supplier.count({where})],{isolationLevel:'RepeatableRead'});
     return paginated(rows,query,total);
   }

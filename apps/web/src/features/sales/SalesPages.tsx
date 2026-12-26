@@ -1,69 +1,229 @@
-import { useEffect,useState,useRef,useId } from 'react';
-import type { FormEvent,ReactNode } from 'react';
-import { Link,useNavigate,useParams } from 'react-router';
-import { Button,Field,LoadingState,Notice,PageHeader,Panel,Status,EmptyState } from '../../components/ui';
-import { DataTable,type Column } from '../../components/DataTable';
-import { useAuth } from '../auth/AuthProvider';
-import { listMasters,BusinessError } from '../masters/master-api';
-import { formatPkr,type MasterRecord } from '../masters/master-model';
+import { useListState } from '../../app/list-state';
+import { DateFilter,FilterBar,SearchInput } from '../../components/Filters';
+import { ActionLink,useRecordNavigate } from '../../app/record-navigation';
+import { useState } from 'react';
+import { useParams } from 'react-router';
+import { Button, Field, PageHeader, Panel, Status } from '../../components/ui';
+import { DocumentForm, IssueForm, ReversalForm } from '../erp/document-form';
+import { resource } from '../erp/api';
+import { businessDate, documentSort, listStatus, recordId, sortDirection } from '../../app/query-contract';
+import { Back, DateField, Document, Notes, Pager, Picker, PrintButton, Result, SaveStatus, Table, isoDay,
+  labelKind, money, useLoad, useSave } from '../erp/shared';
 import * as api from './sales-api';
-import { todayKarachi,cents,decimal,quantity,invoiceAmounts,invoicePayload,balance,type InvoiceDraft,type Method } from './sales-model';
-const errorText=(e:unknown)=>e instanceof Error?e.message:'Unexpected error.';
-const date=(s:string)=>s.slice(0,10);
-const blankLine=()=>({productId:'',bundles:'1',rate:''});
-function useLoad<T>(load:(signal:AbortSignal)=>Promise<T>,key:string){
- const [data,setData]=useState<T|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(true),[attempt,setAttempt]=useState(0);
- useEffect(()=>{const c=new AbortController();setData(null);setLoading(true);setError('');load(c.signal).then(x=>{if(!c.signal.aborted)setData(x);}).catch(e=>{if(!c.signal.aborted)setError(errorText(e));}).finally(()=>{if(!c.signal.aborted)setLoading(false);});return()=>c.abort();},[key,attempt]);
- return {data,error,loading,retry:()=>setAttempt(n=>n+1)};
+import { balance, cents, decimal, quantity, todayKarachi } from './sales-model';
+
+function saleStatus(row: api.Invoice) {
+  if (row.state === 'DRAFT') return 'Draft';
+  if (row.state === 'CANCELLED' || row.reversal) return 'Cancelled';
+  if (cents(row.received) === cents(row.total)) return 'Paid';
+  return cents(row.received)>0n ? 'Partially paid' : 'Issued';
 }
-function Result({loading,error,retry,children}:{loading:boolean;error:string;retry:()=>void;children:ReactNode}){return loading?<LoadingState/>:error?<><Notice tone="danger">{error}</Notice><Button variant="secondary" onClick={retry}>Retry</Button></>:<>{children}</>;}
-function Table<T extends {id:string}>({columns,rows}:{columns:Column<T>[];rows:T[]}){return <DataTable columns={columns} rows={rows} loading={false} error="" retry={()=>{}} sort="" direction="asc" onSort={()=>{}}/>;}
-function Pager({meta,onPage}:{meta:api.Page<unknown>['meta'];onPage:(n:number)=>void}){return <div className="table-pagination"><span>{meta.total} records · Page {meta.page} of {Math.max(1,meta.totalPages)}</span><div className="record-actions"><Button variant="secondary" disabled={meta.page<=1} onClick={()=>onPage(meta.page-1)}>Previous</Button><Button variant="secondary" disabled={meta.page>=meta.totalPages} onClick={()=>onPage(meta.page+1)}>Next</Button></div></div>;}
-function Picker({kind,label,value,onChange,disabled=false,all=false}:{kind:'products'|'customers';label:string;value:string;onChange:(id:string)=>void;disabled?:boolean;all?:boolean}){
- const id=useId();const [search,setSearch]=useState(''),[page,setPage]=useState(1),[selected,setSelected]=useState<MasterRecord|null>(null);
- const load=useLoad(signal=>listMasters(kind,{search,status:all?'all':'active',sort:'name',direction:'asc',page,pageSize:20},signal),JSON.stringify([kind,search,page,all]));
- const rows=load.data?.data??[];const options=selected&&selected.id===value&&!rows.some(r=>r.id===value)?[selected,...rows]:rows;
- return <div className="sales-picker"><Field label={`Search ${label.toLowerCase()}`} value={search} maxLength={100} disabled={disabled} onChange={e=>{setSearch(e.target.value);setPage(1);}}/><label htmlFor={id}>{label}</label><select id={id} value={value} disabled={disabled||load.loading} onChange={e=>{const r=options.find(r=>r.id===e.target.value);setSelected(r??null);onChange(e.target.value);}}><option value="">Choose {label.toLowerCase()}</option>{value&&!options.some(r=>r.id===value)&&<option value={value}>Selected record</option>}{options.map(r=><option key={r.id} value={r.id}>{r.code} — {r.name}{!r.isActive?' (inactive)':''}</option>)}</select>{load.error&&<><Notice tone="danger">{load.error}</Notice><Button variant="secondary" onClick={load.retry}>Retry</Button></>}{load.data&&load.data.meta.totalPages>1&&<Pager meta={load.data.meta} onPage={setPage}/>}</div>;
+
+export function SalesPage({mode}: {mode:'invoices'|'new'|'invoice'|'prices'|'stock'|'movements'|'opening'|'receipts'|'receipt'}) {
+  const params=useParams();
+  const navigate=useRecordNavigate();
+  if (mode==='new') return <section><PageHeader title="New sales invoice" actions={<Back to="/sales"/>}/>
+    <DocumentForm purchase={false} back="/sales" submit={api.postInvoice} done={row=>navigate('/sales/invoices/'+row.id,{replace:true})}/></section>;
+  if (mode==='invoice'&&params.id) return <InvoiceDetail key={params.id} id={params.id}/>;
+  if (mode==='receipt'&&params.id) return <ReceiptDetail key={params.id} id={params.id}/>;
+  if (mode==='prices') return <Prices/>;
+  if (mode==='stock') return <Inventory/>;
+  if (mode==='movements'&&params.id) return <Movements key={params.id} id={params.id}/>;
+  if (mode==='opening') return <Opening/>;
+  return <SalesList receipts={mode==='receipts'}/>;
 }
-function Notes({value,onChange,disabled}:{value:string;onChange:(s:string)=>void;disabled?:boolean}){return <label className="ui-field">Notes<textarea maxLength={500} value={value} disabled={disabled} onChange={e=>onChange(e.target.value)}/></label>;}
-function DateField({value,onChange,disabled}:{value:string;onChange:(s:string)=>void;disabled?:boolean}){return <Field label="Business date (Pakistan)" type="date" required max={todayKarachi()} value={value} disabled={disabled} onChange={e=>onChange(e.target.value)}/>;}
-function MethodField({value,onChange,disabled}:{value:Method;onChange:(m:Method)=>void;disabled?:boolean}){return <label className="ui-field">Payment method<select value={value} disabled={disabled} onChange={e=>onChange(e.target.value as Method)}><option value="CASH">Cash</option><option value="BANK">Bank</option></select></label>;}
-// Freeze the exact payload after an uncertain response. A retry in this form reuses the request UUID.
-function usePosting<T>(post:(body:object)=>Promise<T>,success:(result:T)=>void){
- const [pending,setPending]=useState<object|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState('');const lock=useRef(false);
- useEffect(()=>{if(!pending)return;const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue='';};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[pending]);
- async function submit(build:()=>object){if(lock.current)return;lock.current=true;setBusy(true);setError('');try{const body=pending??build();setPending(body);const result=await post(body);setPending(null);success(result);}catch(e){setError(errorText(e));if(e instanceof BusinessError&&e.status>=400&&e.status<500&&!['REQUEST_REUSED','TRANSACTION_CONFLICT'].includes(e.code)&&!pending)setPending(null);}finally{lock.current=false;setBusy(false);}}
- return {pending,busy,error,submit,locked:busy||!!pending};
+
+function SalesList({receipts}: {receipts:boolean}) {
+  const [{party:customer,from,to,page,size,sort:column,direction},set]=useListState({party:'',from:'',to:'',page:1,size:20,sort:'date',direction:'desc'},
+    {party:recordId,from:businessDate,to:businessDate,sort:documentSort,direction:sortDirection});
+  const sort={sort:['number','date','amount'].includes(column)?column:'date',direction:direction==='asc'?'asc' as const:'desc' as const};
+  const onSort=(sortColumn:string)=>set({sort:sortColumn,direction:sortColumn===sort.sort&&sort.direction==='desc'?'asc':'desc',page:1});
+  const key=JSON.stringify([receipts,customer,from,to,page,size,sort]);
+  const change=(number:number,pageSize:number)=>set({page:number,size:pageSize});
+  const filtered=!!(customer||from||to);
+  return <section><PageHeader title={receipts?'Invoice receipts':'Sales invoices'} actions={receipts
+    ? <ActionLink variant="primary" to="/customer-payments">Customer payments</ActionLink>
+    : <><ActionLink to="/sales/prices">Customer prices</ActionLink><ActionLink variant="primary" to="/sales/new">New invoice</ActionLink></>}/>
+    <Panel><FilterBar active={!!(customer||from||to)} onClear={()=>set({party:'',from:'',to:'',page:1})}>
+      <Picker source="customers" label="Customer filter" value={customer} onChange={party=>set({party,page:1})} all optional/>
+      <DateFilter from={from} to={to} onChange={(from,to)=>set({from,to,page:1})}/>
+    </FilterBar>
+    {receipts?<ReceiptRows args={[page,size,customer,from,to]} keyValue={key} filtered={filtered} change={change} sort={sort} onSort={onSort}/>
+      :<InvoiceRows args={[page,size,customer,from,to]} keyValue={key} filtered={filtered} change={change} sort={sort} onSort={onSort}/>}
+    </Panel>
+  </section>;
 }
-function PostStatus({posting}:{posting:{pending:object|null;error:string;busy:boolean}}){return <>{posting.error&&<Notice tone="danger">{posting.error}</Notice>}{posting.pending&&!posting.busy&&<Notice tone="warning">Save not confirmed. Retry the same submission without editing. Do not leave this page until resolved; after navigation check transaction history before creating another record.</Notice>}</>;}
-function SalesLinks(){const {state}=useAuth();const permissions=state.kind==='ready'?state.session.access.permissions:[];return <nav className="sales-links" aria-label="Transaction navigation">{permissions.includes('sales.read')&&<><Link to="/sales">Invoices</Link><Link to="/sales/prices">Customer prices</Link><Link to="/sales/ledger">Customer ledger</Link></>}{permissions.includes('stock.read')&&<Link to="/finished-stock">Finished stock</Link>}</nav>;}
-export function SalesPage({mode}:{mode:'invoices'|'new'|'invoice'|'prices'|'ledger'|'stock'|'movements'|'opening'}){
- const {state}=useAuth();const {id}=useParams();const stock=['stock','movements','opening'].includes(mode);const prefix=stock?'stock':'sales';const access=state.kind==='ready'?state.session.access.permissions:[];const write=access.includes(prefix+'.write');
- if(!access.includes(prefix+'.read')||(['new','opening'].includes(mode)&&!write))return <Panel><EmptyState title="Access denied" description="You do not have permission to access this page."/></Panel>;
- return <section><SalesLinks/>{mode==='invoices'?<Invoices write={write}/>:mode==='new'?<NewInvoice/>:mode==='invoice'&&id?<InvoiceView key={id} id={id} write={write}/>:mode==='prices'?<Prices write={write}/>:mode==='ledger'?<Ledger/>:mode==='stock'?<Stocks write={write}/>:mode==='movements'&&id?<Movements key={id} id={id}/>:mode==='opening'?<Opening/>:<EmptyState title="Record not found" description="Missing record identifier."/>}</section>;
+type ListArgs = [number,number,string,string,string];
+type SalesRowsProps={args:ListArgs;keyValue:string;filtered:boolean;change:(page:number,size:number)=>void;sort:{sort:string;direction:'asc'|'desc'};onSort:(column:string)=>void};
+function ReceiptRows({args,keyValue,filtered,change,sort,onSort}: SalesRowsProps) {
+  const load=useLoad(s=>api.listReceipts(...args,s,sort),keyValue);
+  return <Result load={load}>{result=><><Table rows={result.data} rowHref={r=>'/sales/receipts/'+r.id} sort={sort.sort} direction={sort.direction} onSort={onSort}
+    filtered={filtered} emptyTitle="No receipts yet" emptyDescription="Receipts appear here once a payment is recorded against an invoice." columns={[
+    {key:'ref',label:'Receipt',sort:'number',render:r=>'REC-'+r.number},
+    {key:'party',label:'Customer',render:r=>r.invoice?.customerName},
+    {key:'date',label:'Date',sort:'date',render:r=>isoDay(r.date)},
+    {key:'account',label:'Account',render:r=>r.account?.name??r.method},
+    {key:'amount',label:'Amount',sort:'amount',render:r=>money(r.amount)},
+    {key:'status',label:'Status',render:r=><Status tone={r.reversedOn?'warning':'success'}>{r.reversedOn?'Reversed':'Recorded'}</Status>},
+  ]}/><Pager meta={result.meta} change={change}/></>}</Result>;
 }
-function Invoices({write}:{write:boolean}){
- const [customer,setCustomer]=useState(''),[page,setPage]=useState(1);const load=useLoad(s=>api.listInvoices(page,customer,s),JSON.stringify([page,customer]));
- return <><PageHeader title="Sales invoices" description="Posted sales, receipts and outstanding balances." actions={write&&<Link className="primary-link" to="/sales/new">Add invoice</Link>}/><Panel><Picker kind="customers" label="Filter by customer" value={customer} all onChange={v=>{setCustomer(v);setPage(1);}}/><Button variant="secondary" onClick={()=>{setCustomer('');setPage(1);}}>All customers</Button><Result {...load}>{load.data&&<><Table rows={load.data.data} columns={[{key:'number',label:'Invoice',render:r=><Link to={'/sales/invoices/'+r.id}>INV-{r.number}</Link>},{key:'date',label:'Date',render:r=>date(r.date)},{key:'customer',label:'Customer',render:r=>r.customerName},{key:'total',label:'Total',render:r=>formatPkr(r.total)},{key:'received',label:'Received',render:r=>formatPkr(r.received)},{key:'balance',label:'Outstanding',render:r=>formatPkr(balance(r.total,r.received))}]}/><Pager meta={load.data.meta} onPage={setPage}/></>}</Result></Panel></>;
+function InvoiceRows({args,keyValue,filtered,change,sort,onSort}: SalesRowsProps) {
+  const load=useLoad(s=>api.listInvoices(...args,s,sort),keyValue);
+  return <Result load={load}>{result=><><Table rows={result.data} rowHref={r=>'/sales/invoices/'+r.id} sort={sort.sort} direction={sort.direction} onSort={onSort}
+    filtered={filtered} emptyTitle="No invoices yet" emptyDescription="Issue your first sales invoice to start tracking receivables."
+    emptyAction={<ActionLink variant="primary" to="/sales/new">New invoice</ActionLink>} columns={[
+    {key:'ref',label:'Invoice',sort:'number',render:r=>'INV-'+r.number},
+    {key:'party',label:'Customer',render:r=>r.customerName}, {key:'date',label:'Date',sort:'date',render:r=>isoDay(r.date)},
+    {key:'status',label:'Status',render:r=><Status tone={saleStatus(r)==='Paid'?'success':(r.state==='CANCELLED'||r.reversal)?'warning':'neutral'}>{saleStatus(r)}</Status>},
+    {key:'total',label:'Total',sort:'amount',render:r=>money(r.total)},
+    {key:'due',label:'Outstanding',render:r=>r.state==='POSTED'&&!r.reversal?money(balance(r.total,r.received)):'—'},
+  ]}/><Pager meta={result.meta} change={change}/></>}</Result>;
 }
-function NewInvoice(){
- const navigate=useNavigate();const [draft,setDraft]=useState<InvoiceDraft>({customerId:'',date:todayKarachi(),notes:'',lines:[blankLine()],received:'0',method:'CASH'});const [priceError,setPriceError]=useState(''),[priceBusy,setPriceBusy]=useState(false);const request=useRef<AbortController|null>(null);const latest=useRef(draft);latest.current=draft;
- useEffect(()=>()=>request.current?.abort(),[]);
- const update=(patch:Partial<InvoiceDraft>)=>setDraft(d=>({...d,...patch}));const changeLine=(i:number,patch:Partial<InvoiceDraft['lines'][number]>)=>setDraft(d=>({...d,lines:d.lines.map((l,j)=>j===i?{...l,...patch}:l)}));
- const posting=usePosting(api.postInvoice,r=>navigate('/sales/invoices/'+r.id,{replace:true}));let amounts:ReturnType<typeof invoiceAmounts>|null=null;try{amounts=invoiceAmounts(draft.lines,draft.received);}catch{}
- async function applyPrice(i:number){const l=draft.lines[i],customer=draft.customerId;if(!customer||!l.productId)return;request.current?.abort();const c=new AbortController();request.current=c;setPriceBusy(true);setPriceError('');try{const p=await api.getPrice(customer,l.productId,c.signal);if(c.signal.aborted)return;if(!p){setPriceError('No customer price exists. Enter the agreed rate manually.');return;}if(latest.current.customerId===customer&&latest.current.lines[i]?.productId===l.productId&&latest.current.lines[i]?.rate===l.rate)changeLine(i,{rate:p.rate});}catch(e){if(!c.signal.aborted)setPriceError(errorText(e));}finally{if(!c.signal.aborted)setPriceBusy(false);}}
- return <><PageHeader title="Create sales invoice" description="Rates and quantities are per bundle. Posting deducts stock and records any initial receipt."/><Panel><form className="sales-form" onSubmit={e=>{e.preventDefault();void posting.submit(()=>invoicePayload(draft,crypto.randomUUID()));}}><fieldset disabled={posting.locked||priceBusy}><Picker kind="customers" label="Customer" value={draft.customerId} onChange={v=>update({customerId:v,lines:draft.lines.map(l=>({...l,rate:''}))})}/><DateField value={draft.date} onChange={v=>update({date:v})}/>{draft.lines.map((l,i)=><div className="sales-line" key={i}><h3>Product {i+1}</h3><Picker kind="products" label="Product" value={l.productId} onChange={v=>changeLine(i,{productId:v,rate:''})}/><div className="sales-grid"><Field label="Bundles" value={l.bundles} inputMode="numeric" required onChange={e=>changeLine(i,{bundles:e.target.value})}/><Field label="Rate per bundle (PKR)" value={l.rate} inputMode="decimal" required onChange={e=>changeLine(i,{rate:e.target.value})}/></div><div className="record-actions"><Button variant="secondary" disabled={!draft.customerId||!l.productId||priceBusy} onClick={()=>void applyPrice(i)}>Use customer price</Button><Button variant="secondary" disabled={draft.lines.length===1} onClick={()=>update({lines:draft.lines.filter((_,j)=>i!==j)})}>Remove line</Button></div></div>)}{priceError&&<Notice tone="warning">{priceError}</Notice>}<Button variant="secondary" disabled={draft.lines.length>=100} onClick={()=>update({lines:[...draft.lines,blankLine()]})}>Add product line</Button><Field label="Initial receipt (PKR)" value={draft.received} inputMode="decimal" required onChange={e=>update({received:e.target.value})}/><MethodField value={draft.method} onChange={v=>update({method:v})}/><Notes value={draft.notes} onChange={v=>update({notes:v})}/></fieldset>{amounts&&<Totals total={amounts.total} received={amounts.received}/>}<PostStatus posting={posting}/><Button type="submit" disabled={posting.busy||priceBusy}>{posting.busy?'Posting…':posting.pending?'Retry same invoice':'Post invoice'}</Button></form></Panel></>;
+
+function InvoiceDetail({id}: {id:string}) {
+  const load=useLoad(s=>api.getInvoice(id,s),id);
+  return <section><PageHeader title={load.data?'Invoice INV-'+load.data.number:'Sales invoice'}
+    actions={<><Back to="/sales" label="Invoices"/>{load.data&&<PrintButton label="Print invoice"/>}</>}/>
+    <Result load={load}>{row=><>
+      <Document title={'Sales invoice INV-'+row.number}><div className="document-summary"><span>{row.customerName}</span><span>{isoDay(row.date)}</span><Status>{saleStatus(row)}</Status></div>
+        <Table rows={row.lines} columns={[
+          {key:'product',label:'Product',render:r=>r.productName},
+          {key:'quantity',label:'Quantity',render:r=>r.cansPerBundle?`${r.quantity} bundles × ${r.cansPerBundle}`:r.quantity},
+          {key:'rate',label:'Unit rate',render:r=>money(r.rate)}, {key:'amount',label:'Amount',render:r=>money(r.total)},
+        ]}/>
+        <dl className="checks sales-totals"><div><dt>Subtotal</dt><dd>{money(row.subtotal??row.total)}</dd></div>
+          <div><dt>Discount</dt><dd>{money(row.discount)}</dd></div><div><dt>Charges</dt><dd>{money(row.charges)}</dd></div>
+          <div><dt>Total</dt><dd>{money(row.total)}</dd></div><div><dt>Received</dt><dd>{money(row.received)}</dd></div>
+          {row.state==='POSTED'&&!row.reversal&&<div><dt>Outstanding</dt><dd>{money(balance(row.total,row.received))}</dd></div>}
+        </dl>
+        {row.notes&&<p>{row.notes}</p>}
+        {row.cancellationReason&&<p>Cancellation reason: {row.cancellationReason}</p>}
+        {row.reversal&&<p>Cancelled via reversal INV-{row.reversal.number}.</p>}
+      </Document>
+      {row.receipts.length>0&&<Panel title="Receipts"><Table rows={row.receipts} rowHref={r=>'/sales/receipts/'+r.id} columns={[
+        {key:'number',label:'Receipt',render:r=>'REC-'+r.number},
+        {key:'date',label:'Date',render:r=>isoDay(r.date)},{key:'amount',label:'Amount',render:r=>money(r.amount)},
+        {key:'account',label:'Account',render:r=>r.account?.name??r.method},{key:'status',label:'Status',render:r=>r.reversedOn?'Reversed':'Recorded'},
+      ]}/></Panel>}
+      {row.state==='DRAFT'&&<IssueForm verb="Issue invoice" saved="Invoice issued." post={body=>resource('/sales/invoices/'+id+'/issue','POST',body)} done={load.retry}/>}
+      {row.state==='POSTED'&&!row.reversal&&cents(row.received)<cents(row.total)&&<ReceiptForm invoice={row} done={load.retry}/>}
+      {!row.reversal&&row.state!=='CANCELLED'&&cents(row.received)===0n&&<ReversalForm label={row.state==='DRAFT'?'Cancel draft':'Cancel invoice and return stock'}
+        saved={row.state==='DRAFT'?'Draft cancelled.':'Invoice cancelled and stock returned.'} post={body=>resource('/sales/invoices/'+id+'/cancel','POST',body)} done={load.retry}/>}
+    </>}</Result>
+  </section>;
 }
-function Totals({total,received}:{total:string;received:string}){return <dl className="checks sales-totals"><div><dt>Total</dt><dd>{formatPkr(total)}</dd></div><div><dt>Received</dt><dd>{formatPkr(received)}</dd></div><div><dt>Outstanding</dt><dd>{formatPkr(balance(total,received))}</dd></div></dl>;}
-function InvoiceView({id,write}:{id:string;write:boolean}){const load=useLoad(s=>api.getInvoice(id,s),id);const r=load.data;return <><PageHeader title={r?'Invoice INV-'+r.number:'Invoice'} actions={<div className="record-actions"><Link to="/sales">Back to invoices</Link>{r&&<Button variant="secondary" onClick={()=>window.print()}>Print invoice</Button>}</div>}/><Result {...load}>{r&&<><div className="invoice-print"><Panel><div className="invoice-brand"><img src="/brand/emblem.png" alt="Bismillah Plastics"/><div><h2>Bismillah Plastics</h2><p>Sales invoice INV-{r.number}</p></div></div><p>Customer: {r.customerCode} — {r.customerName}</p><p>Date: {date(r.date)}</p><Table rows={r.lines} columns={[{key:'product',label:'Product',render:l=>l.productCode+' — '+l.productName},{key:'bundle',label:'Cans/bundle',render:l=>l.cansPerBundle},{key:'qty',label:'Bundles',render:l=>l.bundles},{key:'rate',label:'Rate',render:l=>formatPkr(l.rate)},{key:'total',label:'Amount',render:l=>formatPkr(l.total)}]}/><Totals total={r.total} received={r.received}/>{r.notes&&<p>{r.notes}</p>}</Panel></div><Panel title="Receipts"><Table rows={r.receipts} columns={[{key:'number',label:'Receipt',render:x=>'REC-'+x.number},{key:'date',label:'Date',render:x=>date(x.date)},{key:'amount',label:'Amount',render:x=>formatPkr(x.amount)},{key:'method',label:'Method',render:x=>x.method},{key:'notes',label:'Notes',render:x=>x.notes}]}/></Panel>{write&&cents(r.total)>cents(r.received)&&<ReceiptForm invoice={r} done={load.retry}/>}</>}</Result></>;}
-function ReceiptForm({invoice,done}:{invoice:api.Invoice;done:()=>void}){const [amount,setAmount]=useState(''),[day,setDay]=useState(todayKarachi()),[method,setMethod]=useState<Method>('CASH'),[notes,setNotes]=useState('');const posting=usePosting(api.postReceipt,done);return <Panel title="Record customer receipt"><form className="sales-form" onSubmit={e=>{e.preventDefault();void posting.submit(()=>{const n=cents(amount);if(n<=0n||n>cents(balance(invoice.total,invoice.received)))throw new Error('Enter a positive amount within the outstanding balance.');return {requestId:crypto.randomUUID(),invoiceId:invoice.id,date:day,amount:decimal(n),method,notes:notes.trim()};});}}><fieldset disabled={posting.locked}><DateField value={day} onChange={setDay}/><Field label="Receipt amount (PKR)" required inputMode="decimal" value={amount} onChange={e=>setAmount(e.target.value)}/><MethodField value={method} onChange={setMethod}/><Notes value={notes} onChange={setNotes}/></fieldset><PostStatus posting={posting}/><Button type="submit" disabled={posting.busy}>{posting.busy?'Posting…':posting.pending?'Retry same receipt':'Post receipt'}</Button></form></Panel>;}
-function Prices({write}:{write:boolean}){const [customer,setCustomer]=useState('');return <><PageHeader title="Customer-specific prices" description="Set the agreed selling rate per bundle for each customer and product."/><Panel><Picker kind="customers" label="Customer" value={customer} all onChange={setCustomer}/></Panel>{customer&&<PriceList key={customer} customer={customer} write={write}/>}</>;}
-function PriceList({customer,write}:{customer:string;write:boolean}){const [page,setPage]=useState(1);const load=useLoad(s=>api.listPrices(customer,page,s),JSON.stringify([customer,page]));return <><Panel title="Current prices"><Result {...load}>{load.data&&<><Table rows={load.data.data.map(r=>({...r,id:r.productId}))} columns={[{key:'product',label:'Product',render:r=>r.product.code+' — '+r.product.name},{key:'rate',label:'Rate per bundle',render:r=>formatPkr(r.rate)},{key:'revision',label:'Revision',render:r=>r.revision}]}/><Pager meta={load.data.meta} onPage={setPage}/></>}</Result></Panel>{write&&<PriceEditor customer={customer} done={load.retry}/>}</>;}
-function PriceEditor({customer,done}:{customer:string;done:()=>void}){const [product,setProduct]=useState('');return <Panel title="Set or change rate"><Picker kind="products" label="Product" value={product} onChange={setProduct}/>{product&&<PriceForm key={product} customer={customer} product={product} done={done}/>}</Panel>;}
-function PriceForm({customer,product,done}:{customer:string;product:string;done:()=>void}){const load=useLoad(s=>api.getPrice(customer,product,s),customer+product);return <Result {...load}>{!load.loading&&!load.error&&<PriceValue key={load.data?.revision??0} customer={customer} product={product} revision={load.data?.revision??0} initial={load.data?.rate??''} done={()=>{load.retry();done();}} reload={load.retry}/>}</Result>;}
-function PriceValue({customer,product,revision,initial,done,reload}:{customer:string;product:string;revision:number;initial:string;done:()=>void;reload:()=>void}){const [rate,setRate]=useState(initial),[busy,setBusy]=useState(false),[error,setError]=useState('');const lock=useRef(false);async function submit(e:FormEvent){e.preventDefault();if(lock.current)return;lock.current=true;setBusy(true);setError('');try{const n=cents(rate);if(n<=0n)throw new Error('Enter a positive rate.');await api.savePrice({customerId:customer,productId:product,rate:decimal(n),expectedRevision:revision});done();}catch(e){setError(errorText(e));}finally{lock.current=false;setBusy(false);}}return <form className="sales-form" onSubmit={submit}><Field label="Selling rate per bundle (PKR)" value={rate} required inputMode="decimal" disabled={busy} onChange={e=>setRate(e.target.value)}/>{error&&<Notice tone="danger">{error}</Notice>}<div className="record-actions"><Button type="submit" disabled={busy}>Save rate</Button><Button variant="secondary" disabled={busy} onClick={reload}>Reload rate</Button></div></form>;}
-function Stocks({write}:{write:boolean}){const [page,setPage]=useState(1);const load=useLoad(s=>api.listStocks(page,s),String(page));return <><PageHeader title="Finished stock" description="Current bundle quantities and opening stock registration." actions={write&&<Link className="primary-link" to="/finished-stock/opening">Register opening stock</Link>}/><Panel><Result {...load}>{load.data&&<><Table rows={load.data.data} columns={[{key:'code',label:'Code',render:r=>r.code},{key:'name',label:'Product',render:r=>r.name},{key:'bundle',label:'Cans/bundle',render:r=>r.cansPerBundle},{key:'stock',label:'Available bundles',render:r=>r.stock?r.stock.bundles:<Status>Not registered</Status>},{key:'status',label:'Status',render:r=><Status tone={r.isActive?'success':'neutral'}>{r.isActive?'Active':'Inactive'}</Status>},{key:'history',label:'History',render:r=><Link to={'/finished-stock/'+r.id+'/movements'}>Movements</Link>}]}/><Pager meta={load.data.meta} onPage={setPage}/></>}</Result></Panel></>;}
-function Opening(){const navigate=useNavigate();const [product,setProduct]=useState(''),[bundles,setBundles]=useState(''),[day,setDay]=useState(todayKarachi()),[notes,setNotes]=useState('');const posting=usePosting(api.postOpening,r=>navigate('/finished-stock/'+r.productId+'/movements',{replace:true}));return <><PageHeader title="Register opening stock" description="One-time initial quantity per product. Enter actual counted bundles only."/><Panel><form className="sales-form" onSubmit={e=>{e.preventDefault();void posting.submit(()=>{if(!product)throw new Error('Select a product.');return {requestId:crypto.randomUUID(),productId:product,bundles:quantity(bundles),date:day,notes:notes.trim()};});}}><fieldset disabled={posting.locked}><Picker kind="products" label="Product" value={product} onChange={setProduct}/><DateField value={day} onChange={setDay}/><Field label="Opening bundles" required inputMode="numeric" value={bundles} onChange={e=>setBundles(e.target.value)}/><Notes value={notes} onChange={setNotes}/></fieldset><PostStatus posting={posting}/><Button type="submit" disabled={posting.busy}>{posting.pending?'Retry same opening':'Register opening stock'}</Button></form></Panel></>;}
-function Movements({id}:{id:string}){const [page,setPage]=useState(1);const load=useLoad(s=>api.listMovements(id,page,s),id+page);return <><PageHeader title="Stock movements" actions={<Link to="/finished-stock">Back to stock</Link>}/><Panel><Result {...load}>{load.data&&<><Table rows={load.data.data} columns={[{key:'date',label:'Date',render:r=>date(r.date)},{key:'kind',label:'Movement',render:r=>r.kind},{key:'qty',label:'Bundles (+/−)',render:r=>r.bundles},{key:'size',label:'Cans/bundle',render:r=>r.cansPerBundle},{key:'ref',label:'Reference',render:r=>r.invoiceId?<Link to={'/sales/invoices/'+r.invoiceId}>Invoice</Link>:r.notes}]}/><Pager meta={load.data.meta} onPage={setPage}/></>}</Result></Panel></>;}
-function Ledger(){const [customer,setCustomer]=useState('');return <><PageHeader title="Customer ledger" description="Chronological invoices and receipts, with running balance."/><Panel><Picker kind="customers" label="Customer" value={customer} all onChange={setCustomer}/></Panel>{customer&&<LedgerRows key={customer} customer={customer}/>}</>;}
-function LedgerRows({customer}:{customer:string}){const [page,setPage]=useState(1);const load=useLoad(s=>api.getLedger(customer,page,s),customer+page);return <Panel><Result {...load}>{load.data&&<><h2>{load.data.customer.name}</h2><dl className="checks"><div><dt>Total invoiced</dt><dd>{formatPkr(load.data.summary.debit)}</dd></div><div><dt>Total received</dt><dd>{formatPkr(load.data.summary.credit)}</dd></div><div><dt>Outstanding</dt><dd>{formatPkr(load.data.summary.balance)}</dd></div></dl><Table rows={load.data.data} columns={[{key:'date',label:'Date',render:r=>date(r.date)},{key:'ref',label:'Reference',render:r=><Link to={'/sales/invoices/'+r.invoiceId}>{r.kind==='INVOICE'?'INV-':'REC-'}{r.number}</Link>},{key:'debit',label:'Debit',render:r=>formatPkr(r.debit)},{key:'credit',label:'Credit',render:r=>formatPkr(r.credit)},{key:'balance',label:'Balance',render:r=>formatPkr(r.balance)}]}/><Pager meta={load.data.meta} onPage={setPage}/></>}</Result></Panel>;}
+function ReceiptForm({invoice,done}: {invoice:api.Invoice;done:()=>void}) {
+  const [date,setDate]=useState(todayKarachi),[amount,setAmount]=useState(''),[account,setAccount]=useState(''),[notes,setNotes]=useState(''),[reference,setReference]=useState('');
+  const state=useSave(api.postReceipt,done,true,'Payment recorded.');
+  const dirty=Boolean(amount||account||notes||reference)||date!==todayKarachi();
+  return <Panel title="Record invoice payment"><form data-unsaved={dirty||undefined} onSubmit={e=>{e.preventDefault();void state.save(()=>({
+    requestId:crypto.randomUUID(),invoiceId:invoice.id,date,amount:decimal(cents(amount)),accountId:account,notes,reference,
+  }));}}>
+    <fieldset className="form-grid" disabled={state.locked}>
+      <DateField value={date} onChange={setDate}/><Field label="Amount (PKR)" required inputMode="decimal" value={amount} onChange={e=>setAmount(e.target.value)}/>
+      <Picker source="accounts" label="Payment account" value={account} onChange={setAccount}/>
+      <Field label="Reference" value={reference} maxLength={100} onChange={e=>setReference(e.target.value)}/>
+      <Notes value={notes} onChange={setNotes}/>
+    </fieldset>
+    <SaveStatus state={state}/><div className="form-actions"><Button type="submit" disabled={state.busy}>{state.frozen?'Retry submission':'Record payment'}</Button></div>
+  </form></Panel>;
+}
+function ReceiptDetail({id}: {id:string}) {
+  const load=useLoad(s=>api.getReceipt(id,s),id);
+  return <section><PageHeader title="Customer receipt" actions={<><Back to="/sales/receipts" label="Invoice receipts"/>{load.data&&<PrintButton/>}</>}/>
+    <Result load={load}>{r=><><Document title={'Customer receipt REC-'+r.number}>
+      <dl className="checks"><div><dt>Customer</dt><dd>{r.invoice?.customerName}</dd></div>
+        <div><dt>Invoice</dt><dd><ActionLink to={'/sales/invoices/'+r.invoiceId}>INV-{r.invoice?.number}</ActionLink></dd></div>
+        <div><dt>Date</dt><dd>{isoDay(r.date)}</dd></div><div><dt>Amount</dt><dd>{money(r.amount)}</dd></div>
+        <div><dt>Account</dt><dd>{r.account?.name??r.method}</dd></div><div><dt>Reference</dt><dd>{r.reference||'—'}</dd></div>
+        {r.reversedOn&&<div><dt>Reversed</dt><dd>{isoDay(r.reversedOn)} · {r.reversalReason}</dd></div>}
+      </dl>{r.notes&&<p>{r.notes}</p>}
+    </Document>{r.accountId&&!r.reversedOn&&<ReversalForm label="Reverse receipt" saved="Receipt reversed." post={body=>resource('/sales/receipts/'+id+'/reverse','POST',body)} done={load.retry}/>}</>}</Result>
+  </section>;
+}
+
+function Inventory() {
+  const [{page,size,search,status,direction},set]=useListState({page:1,size:20,search:'',status:'active',direction:'asc'},
+    {status:listStatus,direction:sortDirection});
+  const filters={search,status:['active','inactive'].includes(status)?status:'all',direction:direction==='desc'?'desc' as const:'asc' as const};
+  const load=useLoad(s=>api.listStocks(page,size,s,filters),JSON.stringify([page,size,filters]));
+  return <section><PageHeader title="Inventory" actions={<>
+    <ActionLink to="/stock-adjustments">Adjustments</ActionLink><ActionLink to="/damaged-stock">Damaged stock</ActionLink>
+    <ActionLink variant="primary" to="/finished-stock/opening">Opening stock</ActionLink>
+  </>}/><Panel><FilterBar active={!!search||status!=='active'} onClear={()=>set({search:'',status:'active',page:1})}>
+    <SearchInput label="Search products" value={search} onChange={search=>set({search,page:1})}/>
+    <label className="ui-field">Status<select value={status} onChange={e=>set({status:e.target.value,page:1})}>
+      <option value="active">Active</option><option value="inactive">Inactive</option><option value="all">All records</option>
+    </select></label>
+  </FilterBar><Result load={load}>{result=><><Table rows={result.data} rowHref={r=>'/products/'+r.id} sort="name" direction={filters.direction} onSort={()=>set({direction:filters.direction==='asc'?'desc':'asc',page:1})}
+    filtered={!!search||status!=='active'} emptyTitle="No products yet" emptyDescription="Inventory follows the product list. Add a product to begin tracking stock."
+    emptyAction={<ActionLink variant="primary" to="/products/new">Add product</ActionLink>} columns={[
+    {key:'product',label:'Product',sort:'name',render:r=>r.name},
+    {key:'quantity',label:'On hand',render:r=>r.stock?.quantity??0},
+    {key:'threshold',label:'Low-stock threshold',render:r=>r.lowStockThreshold??'—'},
+    {key:'status',label:'Status',render:r=><Status tone={!r.isActive?'neutral':r.lowStockThreshold!==null&&(r.stock?.quantity??0)<=r.lowStockThreshold?'warning':'success'}>
+      {!r.isActive?'Inactive':r.lowStockThreshold!==null&&(r.stock?.quantity??0)<=r.lowStockThreshold?'Low stock':'Active'}</Status>},
+    {key:'history',label:'History',render:r=><ActionLink size="sm" to={'/finished-stock/'+r.id+'/movements'} record={r.id}>Movements</ActionLink>},
+  ]}/><Pager meta={result.meta} change={(page,size)=>set({page,size})}/></>}</Result></Panel></section>;
+}
+
+function Opening() {
+  const navigate=useRecordNavigate();
+  const [product,setProduct]=useState(''),[amount,setAmount]=useState(''),[date,setDate]=useState(todayKarachi),[notes,setNotes]=useState('');
+  const state=useSave(api.postOpening,r=>navigate('/finished-stock/'+r.productId+'/movements',{replace:true}),true,'Opening stock recorded.');
+  const dirty=Boolean(product||amount||notes)||date!==todayKarachi();
+  return <section><PageHeader title="Record opening stock" actions={<Back to="/finished-stock"/>}/><Panel><form data-unsaved={dirty||undefined} onSubmit={e=>{e.preventDefault();
+    void state.save(()=>({requestId:crypto.randomUUID(),productId:product,quantity:quantity(amount),date,notes}));}}>
+    <fieldset className="form-grid" disabled={state.locked}><Picker source="products" label="Product" value={product} onChange={setProduct}/>
+      <DateField value={date} onChange={setDate}/><Field label="Quantity counted" inputMode="numeric" required value={amount} onChange={e=>setAmount(e.target.value)}/>
+      <Notes value={notes} onChange={setNotes}/></fieldset>
+    <SaveStatus state={state}/><div className="form-actions"><Button type="submit" disabled={state.busy}>{state.frozen?'Retry submission':'Record stock'}</Button></div>
+  </form></Panel></section>;
+}
+
+function Movements({id}: {id:string}) {
+  const [{page,size},set]=useListState({page:1,size:20});
+  const load=useLoad(s=>api.listMovements(id,page,size,s),id+'/'+page+'/'+size);
+  return <section><PageHeader title="Stock movements" actions={<Back to="/finished-stock" label="Inventory"/>}/><Panel><Result load={load}>{result=><>
+    <Table rows={result.data} rowHref={r=>r.invoiceId?'/sales/invoices/'+r.invoiceId:r.transactionId?'/transactions/'+r.transactionId:undefined} rowLabel={r=>labelKind(r.kind)+' on '+isoDay(r.date)}
+      emptyTitle="No stock movements" emptyDescription="Production, sales, adjustments and damage for this product will be listed here." columns={[
+      {key:'date',label:'Date',render:r=>isoDay(r.date)}, {key:'kind',label:'Movement',render:r=>labelKind(r.kind)},
+      {key:'qty',label:'Quantity',render:r=>r.cansPerBundle?`${r.quantity} bundles × ${r.cansPerBundle}`:r.quantity},
+      {key:'ref',label:'Source',render:r=>r.invoiceId?'Invoice':r.transactionId?'Transaction':'Opening stock'},
+      {key:'notes',label:'Notes',render:r=>r.notes||'—'}, {key:'actor',label:'Recorded by',render:r=>r.actorId},
+    ]}/><Pager meta={result.meta} change={(page,size)=>set({page,size})}/></>}</Result></Panel></section>;
+}
+
+function Prices() {
+  const [{customer,product},set]=useListState({customer:'',product:'',pricePage:1},{customer:recordId,product:recordId});
+  const setCustomer=(customer:string)=>set({customer,pricePage:1});
+  const setProduct=(product:string)=>set({product});
+  return <section><PageHeader title="Customer prices" actions={<Back to="/sales" label="Invoices"/>}/>
+    <Panel><div className="form-grid"><Picker source="customers" label="Customer" value={customer} onChange={setCustomer}/>
+      <Picker source="products" label="Product" value={product} onChange={setProduct}/></div></Panel>
+    {customer&&<CurrentPrices key={customer} customer={customer} product={product}/>}
+  </section>;
+}
+function CurrentPrices({customer,product}: {customer:string;product:string}) {
+  const [{pricePage:page,priceSize:size},set]=useListState({pricePage:1,priceSize:20});
+  const load=useLoad(s=>api.listPrices(customer,page,s,size),[customer,page,size].join('/'));
+  return <><Panel title="Rates per unit"><Result load={load}>{r=><><Table rows={r.data.map(p=>({...p,id:p.productId}))}
+    emptyTitle="No agreed prices" emptyDescription="This customer is invoiced at each product’s standard selling price until a rate is set here." columns={[
+    {key:'name',label:'Product',render:p=>p.product.name},{key:'price',label:'Rate',render:p=>money(p.rate)},
+  ]}/><Pager meta={r.meta} change={(pricePage,priceSize)=>set({pricePage,priceSize})}/></>}</Result></Panel>
+    {product&&<PriceEditor key={customer+product} customer={customer} product={product} done={load.retry}/>}</>;
+}
+function PriceEditor({customer,product,done}: {customer:string;product:string;done:()=>void}) {
+  const load=useLoad(s=>api.getPrice(customer,product,s),customer+product);
+  const [rate,setRate]=useState('');
+  // The global toast is the only confirmation; a local success notice beside it
+  // said the same thing twice.
+  const state=useSave(api.savePrice,()=>{setRate('');load.retry();done();},false,'Price saved.');
+  return <Panel title="Set customer price"><Result load={load}>{price=><form data-unsaved={rate!==''||undefined} onSubmit={e=>{e.preventDefault();void state.save(()=>
+    ({customerId:customer,productId:product,rate:decimal(cents(rate)),expectedRevision:price?.revision??0}));}}>
+    {price&&<p>Current rate {money(price.rate)}</p>}
+    <Field label="Unit price (PKR)" value={rate} required inputMode="decimal" onChange={e=>setRate(e.target.value)}/>
+    <SaveStatus state={state}/>
+    <div className="form-actions"><Button type="submit" disabled={state.locked}>Save price</Button></div>
+  </form>}</Result></Panel>;
+}
