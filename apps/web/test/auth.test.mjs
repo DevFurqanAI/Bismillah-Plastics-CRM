@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parseIdentity,parseAccess,request,AuthError,parseChallenge,parseRecoveryCodes,parseRecoveryStatus,loadSession} from '../src/features/auth/auth-api.ts';
+import {parseIdentity,parseAccess,request,AuthError,parseChallenge,parseRecoveryCodes,parseRecoveryStatus,loadSession,otpauthUri} from '../src/features/auth/auth-api.ts';
 test('identity and permissions reject invalid contracts',()=>{
  const identity={data:{id:'id',email:'test@example.com',displayName:'Test',role:'OWNER',isActive:true},expiresAt:'2027-01-01T00:00:00Z'};
  assert.deepEqual(parseIdentity(identity),identity);assert.throws(()=>parseIdentity({...identity,data:{...identity.data,isActive:false}}));assert.throws(()=>parseIdentity({...identity,expiresAt:'bad'}));
@@ -15,6 +15,16 @@ test('client sends cookie credentials and CSRF header and handles status',async(
 });
 
 test('MFA challenge response is validated and enrollment key is never accepted for verification-only response',()=>{const c={kind:'enroll',challenge:'a'.repeat(43),expiresAt:'2027-01-01T00:00:00Z',setupKey:'A'.repeat(32)};assert.deepEqual(parseChallenge(c),c);assert.throws(()=>parseChallenge({...c,kind:'verify'}));assert.throws(()=>parseChallenge({...c,setupKey:'bad'}));assert.deepEqual(parseChallenge({kind:'verify',challenge:c.challenge,expiresAt:c.expiresAt}),{kind:'verify',challenge:c.challenge,expiresAt:c.expiresAt});});
+
+test('authenticator QR names the entry and matches the server TOTP parameters',()=>{
+ const uri=otpauthUri('A'.repeat(32),'owner+1@example.invalid');
+ assert.ok(uri.startsWith('otpauth://totp/'));
+ const [label,query]=uri.slice('otpauth://totp/'.length).split('?');
+ assert.equal(decodeURIComponent(label),'Bismillah Plastics CRM:owner+1@example.invalid');
+ // Google Authenticator shows a literal "+" if spaces are form-encoded.
+ assert.ok(query.includes('issuer=Bismillah%20Plastics%20CRM'));
+ assert.deepEqual(Object.fromEntries(new URLSearchParams(query)),{secret:'A'.repeat(32),issuer:'Bismillah Plastics CRM',algorithm:'SHA1',digits:'6',period:'30'});
+});
 
 test('recovery responses validate counts, distinct codes and format',()=>{const codes=Array.from({length:10},(_,i)=>i.toString(16).padStart(8,'0')+'-01234567-89abcdef-01234567');assert.equal(parseRecoveryStatus({remaining:0}),0);assert.throws(()=>parseRecoveryStatus({remaining:11}));assert.deepEqual(parseRecoveryCodes({remaining:10,codes}),codes);assert.throws(()=>parseRecoveryCodes({remaining:10,codes:Array(10).fill(codes[0])}));assert.throws(()=>parseRecoveryCodes({remaining:10,codes:['bad',...codes.slice(1)]}));});
 

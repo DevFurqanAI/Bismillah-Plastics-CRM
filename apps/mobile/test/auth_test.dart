@@ -101,6 +101,12 @@ void main() {
 
       final uri = challenge.otpauthUri('owner@example.invalid');
       expect(uri, startsWith('otpauth://totp/'));
+      // How the entry is named in the authenticator app; same as the web QR.
+      expect(
+        Uri.decodeComponent(Uri.parse(uri).path),
+        '/Bismillah Plastics CRM:owner@example.invalid',
+      );
+      expect(uri, contains('issuer=Bismillah%20Plastics%20CRM'));
       expect(uri, contains('secret=U3FUZMECA45XL7ANKVCKK7E26IVPVB7Q'));
       // Must match the server's TOTP implementation exactly.
       expect(uri, contains('algorithm=SHA1'));

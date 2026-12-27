@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState, useCallback } f
 import type { ReactNode } from 'react';
 import { AuthError, loadSession, request, parseChallenge, parseRecoveryCodes, type Challenge } from './auth-api';
 type Session = Awaited<ReturnType<typeof loadSession>>;
-type State = { kind:'checking'|'guest'|'unavailable'|'logout-unconfirmed' } | { kind:'ready'; session:Session } | {kind:'mfa'; challenge:Challenge};
+type State = { kind:'checking'|'guest'|'unavailable'|'logout-unconfirmed' } | { kind:'ready'; session:Session } | {kind:'mfa'; challenge:Challenge; email:string};
 type Context = { state:State; busy:boolean; message:string; refresh:(silent?:boolean)=>Promise<void>; login:(email:string,password:string)=>Promise<void>; logout:()=>Promise<void>; verify:(code:string)=>Promise<void>; recover:(code:string)=>Promise<void>; generateRecovery:(password:string,code:string)=>Promise<string[]>; cancel:()=>Promise<void> };
 const AuthContext = createContext<Context|null>(null);
 export function useAuth() { const value=useContext(AuthContext); if (!value) throw new Error('Missing AuthProvider'); return value; }
@@ -44,7 +44,7 @@ export function AuthProvider({children}:{children:ReactNode}) {
   },[state,refresh]);
   async function login(email:string,password:string){
     if(running.current)return; running.current=true;setBusy(true);setMessage('');
-    try {const challenge=parseChallenge(await request('/auth/login',{email:email.trim(),password}));setState({kind:'mfa',challenge});}
+    try {const challenge=parseChallenge(await request('/auth/login',{email:email.trim(),password}));setState({kind:'mfa',challenge,email:email.trim().toLowerCase()});}
     catch(e){setState({kind:'guest'});setMessage(e instanceof AuthError && e.status===401?'Invalid email or password.':e instanceof Error?e.message:'Sign-in failed.');}
     finally{running.current=false;setBusy(false);}
   }
@@ -68,7 +68,7 @@ export function AuthProvider({children}:{children:ReactNode}) {
   }
   async function recover(code:string){
     if(running.current||state.kind!=='mfa'||state.challenge.kind!=='verify')return;running.current=true;setBusy(true);setMessage('');
-    try{const challenge=parseChallenge(await request('/auth/mfa/recover',{challenge:state.challenge.challenge,code:code.trim()}));if(challenge.kind!=='enroll')throw new AuthError(0,'Unexpected recovery response.');setState({kind:'mfa',challenge});}
+    try{const challenge=parseChallenge(await request('/auth/mfa/recover',{challenge:state.challenge.challenge,code:code.trim()}));if(challenge.kind!=='enroll')throw new AuthError(0,'Unexpected recovery response.');setState({kind:'mfa',challenge,email:state.email});}
     catch(e){setMessage(e instanceof AuthError&&e.status===401?'Recovery code rejected or challenge expired.':'Recovery could not be completed. Start again if necessary.');}
     finally{running.current=false;setBusy(false);}
   }

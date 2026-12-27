@@ -41,6 +41,15 @@ export function parseChallenge(x:unknown):Challenge{
  return {kind:x.kind,challenge:x.challenge,expiresAt:x.expiresAt,...(typeof x.setupKey==='string'?{setupKey:x.setupKey}:{})};
 }
 
+/// The URI an authenticator app scans. The app lists the entry as
+/// "Bismillah Plastics CRM (email)". Mirrors `otpauthUri` in the mobile client;
+/// parameters match the server's TOTP implementation.
+/// Contains the secret: render it locally, never send or log it.
+export function otpauthUri(setupKey:string,email:string):string{
+ const issuer='Bismillah Plastics CRM';
+ return `otpauth://totp/${encodeURIComponent(`${issuer}:${email}`)}?secret=${setupKey}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=30`;
+}
+
 const recoveryPattern=/^[0-9a-f]{8}(?:-[0-9a-f]{8}){3}$/;
 export function parseRecoveryStatus(x:unknown):number{
  if(!record(x)||typeof x.remaining!=='number'||!Number.isInteger(x.remaining)||x.remaining<0||x.remaining>10)throw new AuthError(0,'Unexpected recovery status.');return x.remaining;

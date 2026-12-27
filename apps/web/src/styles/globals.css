@@ -291,7 +291,9 @@ kbd{padding:1px 5px;border:1px solid var(--line);border-radius:5px;color:var(--m
 .login-form{display:grid;gap:7px;margin:10px 0}
 .login-form label{font-weight:640}
 .password-row{display:flex;gap:7px}
-.mfa-confirm{display:flex;align-items:flex-start;gap:6px;color:var(--muted)}
+.mfa-qr{display:flex;justify-content:center;margin:12px 0}
+.mfa-qr svg{max-width:100%;height:auto;border:1px solid var(--line);border-radius:8px}
+.mfa-manual summary{cursor:pointer;color:var(--muted)}
 .mfa-key{padding:8px;background:var(--accent-tint);border-radius:8px;overflow-wrap:anywhere;white-space:pre-wrap}
 .notice{font-size:.83rem}
 

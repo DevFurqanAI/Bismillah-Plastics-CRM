@@ -61,11 +61,12 @@ class MfaChallenge {
   );
 
   /// The URI an authenticator app scans. Built client-side; the server has no
-  /// QR endpoint. Parameters match the server's TOTP implementation:
+  /// QR endpoint. The app lists the entry as "Bismillah Plastics CRM (email)",
+  /// as the web client does. Parameters match the server's TOTP implementation:
   /// SHA-1, 6 digits, 30-second period.
   String otpauthUri(String email) {
-    final label = Uri.encodeComponent('Bismillah Plastics:$email');
-    final issuer = Uri.encodeComponent('Bismillah Plastics');
+    final label = Uri.encodeComponent('Bismillah Plastics CRM:$email');
+    final issuer = Uri.encodeComponent('Bismillah Plastics CRM');
     return 'otpauth://totp/$label'
         '?secret=$setupKey&issuer=$issuer'
         '&algorithm=SHA1&digits=6&period=30';
