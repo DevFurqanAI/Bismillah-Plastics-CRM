@@ -1,11 +1,11 @@
 import { Body, Controller, Get, Param, Post, Patch, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { RequireAccess } from '../auth/access.decorators.js';
+import { CurrentIdentity, RequireAccess, type Identity } from '../auth/access.decorators.js';
 import { SchemaPipe } from '../common/validation/schema.pipe.js';
 import { ApiCreatedRecord, ApiPage, ApiRecord, ApiStandardErrors, ApiZodBody, ApiZodQuery } from '../common/http/openapi.js';
 import * as contract from '../common/http/contract.js';
 import { MasterService } from './master.service.js';
-import { idSchema,listSchema,productSchema,partySchema,productUpdateSchema,partyUpdateSchema,statusSchema,type ListQuery,type ProductInput,type PartyInput,type StatusInput } from './master.schemas.js';
+import { idSchema,listSchema,productCreateSchema,partyCreateSchema,productUpdateSchema,partyUpdateSchema,statusSchema,type ListQuery,type ProductInput,type PartyInput,type ProductCreateInput,type PartyCreateInput,type StatusInput } from './master.schemas.js';
 
 @ApiTags('products')
 @ApiCookieAuth('session')
@@ -25,9 +25,9 @@ export class ProductController {
   get(@Param('id',new SchemaPipe(idSchema)) id:string) {return this.service.productGet(id);}
   @Post() @RequireAccess({permissions:['products.write']})
   @ApiOperation({summary:'Create a product'})
-  @ApiZodBody(productSchema,'Only `name` is required. Prices are exact decimal strings.')
+  @ApiZodBody(productCreateSchema,'Only `name` is required. Prices are exact decimal strings. Send a `requestId` (UUID) and repeat it after an uncertain result: the first record is returned instead of a second being created.')
   @ApiCreatedRecord('The created product.', contract.productWrite)
-  create(@Body(new SchemaPipe(productSchema)) input:ProductInput) {return this.service.productCreate(input);}
+  create(@Body(new SchemaPipe(productCreateSchema)) input:ProductCreateInput,@CurrentIdentity() user:Identity) {return this.service.productCreate(input,user.data.id);}
   @Patch(':id') @RequireAccess({permissions:['products.write']})
   @ApiOperation({summary:'Update a product (optimistic concurrency via revision)'})
   @ApiZodBody(productUpdateSchema,'Send the `revision` you last read; a stale value returns 409 STALE_RECORD.')
@@ -58,9 +58,9 @@ export class CustomerController {
   get(@Param('id',new SchemaPipe(idSchema)) id:string) {return this.service.customerGet(id);}
   @Post() @RequireAccess({permissions:['customers.write']})
   @ApiOperation({summary:'Create a customer'})
-  @ApiZodBody(partySchema,'Only `name` is required. Record an opening balance from the ledger, not here.')
+  @ApiZodBody(partyCreateSchema,'Only `name` is required. Record an opening balance from the ledger, not here. Send a `requestId` (UUID) and repeat it after an uncertain result: the first record is returned instead of a second being created.')
   @ApiCreatedRecord('The created customer.', contract.party)
-  create(@Body(new SchemaPipe(partySchema)) input:PartyInput) {return this.service.customerCreate(input);}
+  create(@Body(new SchemaPipe(partyCreateSchema)) input:PartyCreateInput,@CurrentIdentity() user:Identity) {return this.service.customerCreate(input,user.data.id);}
   @Patch(':id') @RequireAccess({permissions:['customers.write']})
   @ApiOperation({summary:'Update a customer (optimistic concurrency via revision)'})
   @ApiZodBody(partyUpdateSchema,'Send the `revision` you last read; a stale value returns 409 STALE_RECORD.')
@@ -91,9 +91,9 @@ export class SupplierController {
   get(@Param('id',new SchemaPipe(idSchema)) id:string) {return this.service.supplierGet(id);}
   @Post() @RequireAccess({permissions:['suppliers.write']})
   @ApiOperation({summary:'Create a supplier'})
-  @ApiZodBody(partySchema,'Only `name` is required. Record an opening balance from the ledger, not here.')
+  @ApiZodBody(partyCreateSchema,'Only `name` is required. Record an opening balance from the ledger, not here. Send a `requestId` (UUID) and repeat it after an uncertain result: the first record is returned instead of a second being created.')
   @ApiCreatedRecord('The created supplier.', contract.party)
-  create(@Body(new SchemaPipe(partySchema)) input:PartyInput) {return this.service.supplierCreate(input);}
+  create(@Body(new SchemaPipe(partyCreateSchema)) input:PartyCreateInput,@CurrentIdentity() user:Identity) {return this.service.supplierCreate(input,user.data.id);}
   @Patch(':id') @RequireAccess({permissions:['suppliers.write']})
   @ApiOperation({summary:'Update a supplier (optimistic concurrency via revision)'})
   @ApiZodBody(partyUpdateSchema,'Send the `revision` you last read; a stale value returns 409 STALE_RECORD.')

@@ -9,7 +9,7 @@ import { ErpService } from './erp.service.js';
 import { ReturnsService } from './returns.service.js';
 import { allocationSchema, openItemsSchema, purchaseReturnSchema, releaseSchema, returnQuoteSchema,
   costCorrectionSchema, type CostCorrectionInput, type AllocationInput, type OpenItemsQuery, type PurchaseReturnInput, type ReleaseInput, type ReturnQuoteInput } from './erp.schemas.js';
-import { id, ledgerSchema, listingSchema, postingSchema, reversalSchema, transactionSchema,
+import { id, ledgerSchema, listingSchema, postingSchema, reversalSchema, discardSchema, transactionSchema,
   type LedgerQuery, type Listing, type PostingInput, type ReversalInput, type TransactionInput } from './erp.schemas.js';
 
 @ApiTags('Operations and finance')
@@ -33,8 +33,15 @@ export class ErpController {
 
   @Get('requests/:id') @RequireAccess({permissions: ['erp.read']})
   @ApiOperation({summary: 'Look up one of your own submissions by its requestId after an uncertain result'})
-  @ApiRecord('Whether the submission was committed, and the record it produced. `committed: false` is not final; resubmit the identical body and requestId to settle it.', contract.requestResult)
+  @ApiRecord('Whether the submission was committed, and the record it produced. `committed: false` is not final; resubmit the identical body and requestId to settle it, or discard it.', contract.requestResult)
   request(@Param('id', new SchemaPipe(id)) key: string, @CurrentIdentity() user: Identity) { return this.service.request(key, user.data.id); }
+
+  @Post('requests/discard') @RequireAccess({permissions: ['erp.write']})
+  @ApiOperation({summary: 'Give up one of your own submissions so that it can never be recorded'})
+  @ApiZodBody(discardSchema, 'The `requestId` the submission was sent with.')
+  @ApiRecord('`committed: false` is final: nothing was recorded, and the original is refused with 409 `REQUEST_DISCARDED` if it still arrives. `committed: true` means it had been recorded, and nothing changed. Safe to repeat.', contract.requestResult)
+  @HttpCode(200)
+  discardRequest(@Body(new SchemaPipe(discardSchema)) input: {requestId: string}, @CurrentIdentity() user: Identity) { return this.service.discardRequest(input.requestId, user.data.id); }
 
   @Post('transactions') @RequireAccess({permissions: ['erp.write']})
   @ApiOperation({summary: 'Create a business transaction (purchase, payment, production, adjustment, damage, expense, contribution, withdrawal or transfer)'})

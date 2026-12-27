@@ -2,7 +2,8 @@ import { Injectable } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service.js';
 import { ApiError } from '../common/http/api-error.js';
 import { paginated, paginationOffset, single } from '../common/pagination/pagination.js';
-import { literalSearch, type ListQuery, type ProductInput, type PartyInput, type StatusInput } from './master.schemas.js';
+import { post } from '../erp/posting.js';
+import { literalSearch, type ListQuery, type ProductInput, type PartyInput, type ProductCreateInput, type PartyCreateInput, type StatusInput } from './master.schemas.js';
 
 function missing(): never { throw new ApiError('NOT_FOUND','Record not found.',404); }
 function stale(): never { throw new ApiError('STALE_RECORD','This record has changed. Reload it before making another change.',409); }
@@ -25,7 +26,12 @@ export class MasterService {
     const row=await this.database.requireClient().product.findUnique({where:{id},include:{stock:{select:{quantity:true}}}});
     return single(row??missing());
   }
-  async productCreate(data:ProductInput) { return single(await this.database.requireClient().product.create({data})); }
+  async productCreate({requestId,...data}:ProductCreateInput,actorId:string) {
+    const db=this.database.requireClient();
+    if(!requestId) return single(await db.product.create({data}));
+    return post(db,'PRODUCT_CREATE',actorId,'products.write',{requestId,...data},
+      async tx=>(await tx.product.create({data})).id, (tx,id)=>tx.product.findUniqueOrThrow({where:{id}}));
+  }
   async productUpdate(id:string,input:ProductInput&{revision:number}) {
     const {revision,...data}=input;
     return this.database.requireClient().$transaction(async tx=>{
@@ -53,7 +59,12 @@ export class MasterService {
     const row=await this.database.requireClient().customer.findUnique({where:{id}});
     return single(row??missing());
   }
-  async customerCreate(data:PartyInput) { return single(await this.database.requireClient().customer.create({data})); }
+  async customerCreate({requestId,...data}:PartyCreateInput,actorId:string) {
+    const db=this.database.requireClient();
+    if(!requestId) return single(await db.customer.create({data}));
+    return post(db,'CUSTOMER_CREATE',actorId,'customers.write',{requestId,...data},
+      async tx=>(await tx.customer.create({data})).id, (tx,id)=>tx.customer.findUniqueOrThrow({where:{id}}));
+  }
   async customerUpdate(id:string,input:PartyInput&{revision:number}) {
     const {revision,...data}=input;
     return this.database.requireClient().$transaction(async tx=>{
@@ -80,7 +91,12 @@ export class MasterService {
     const row=await this.database.requireClient().supplier.findUnique({where:{id}});
     return single(row??missing());
   }
-  async supplierCreate(data:PartyInput) { return single(await this.database.requireClient().supplier.create({data})); }
+  async supplierCreate({requestId,...data}:PartyCreateInput,actorId:string) {
+    const db=this.database.requireClient();
+    if(!requestId) return single(await db.supplier.create({data}));
+    return post(db,'SUPPLIER_CREATE',actorId,'suppliers.write',{requestId,...data},
+      async tx=>(await tx.supplier.create({data})).id, (tx,id)=>tx.supplier.findUniqueOrThrow({where:{id}}));
+  }
   async supplierUpdate(id:string,input:PartyInput&{revision:number}) {
     const {revision,...data}=input;
     return this.database.requireClient().$transaction(async tx=>{

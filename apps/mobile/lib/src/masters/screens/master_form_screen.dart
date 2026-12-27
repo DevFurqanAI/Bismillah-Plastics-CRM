@@ -3,8 +3,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../api/api_exception.dart';
+import '../../api/submission.dart';
 import '../../common/money.dart';
 import '../../common/widgets/async_view.dart';
+import '../../common/widgets/submission_ui.dart';
 import '../../common/widgets/unsaved_changes.dart';
 import '../master_models.dart';
 import '../master_repository.dart';
@@ -26,7 +28,10 @@ class _MasterFormScreenState extends ConsumerState<MasterFormScreen> {
   bool _busy = false;
   bool _submitted = false;
   Map<String, List<String>> _fieldErrors = const {};
-  late final String _initial = _snapshot();
+
+  /// What the form held when it opened. Taken in [initState]: a lazy field would
+  /// be read for the first time on the way out, after the edits.
+  late final String _initial;
 
   String _snapshot() =>
       _fields.values.map((controller) => controller.text).join('');
@@ -67,6 +72,7 @@ class _MasterFormScreenState extends ConsumerState<MasterFormScreen> {
         'city': TextEditingController(text: party?.city ?? ''),
       },
     };
+    _initial = _snapshot();
   }
 
   @override
@@ -120,11 +126,29 @@ class _MasterFormScreenState extends ConsumerState<MasterFormScreen> {
     });
 
     try {
-      final repository = ref.read(masterRepositoryProvider);
       if (_isEdit) {
-        await repository.update(widget.kind, widget.existing!.id, _body());
+        await ref
+            .read(masterRepositoryProvider)
+            .update(widget.kind, widget.existing!.id, _body());
       } else {
-        await repository.create(widget.kind, _body());
+        // Under a request key, like a posting: if the answer is lost, trying
+        // again finds the first record instead of making a second.
+        final outcome = await submitPosting(
+          context,
+          ref,
+          path: '/${widget.kind.path}',
+          body: _body(),
+          label: 'New ${widget.kind.singular.toLowerCase()} ${_text('name')}',
+        );
+        if (!mounted) return;
+        if (outcome is SubmissionRejected) throw outcome.failure;
+        if (outcome is SubmissionUnresolved) {
+          // Sending this form again would be a second record.
+          _submitted = true;
+          reportPosting(context, outcome, '');
+          Navigator.pop(context, true);
+          return;
+        }
       }
       ref.read(masterListProvider(widget.kind).notifier).refresh();
       if (!mounted) return;

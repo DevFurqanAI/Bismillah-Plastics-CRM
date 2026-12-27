@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0-dev.1 — maintenance
+
+- Phone: leaving a customer, supplier, product, account, employee or category form, or the settings, with unsaved changes asks first.
+- Discarding an unconfirmed entry, on both clients, now makes the server refuse it for good, so it cannot be recorded after being entered again.
+- Creating a customer, supplier or product whose answer was lost is, on both clients, retried as the same request and makes one record.
+- No migration. Deploy the API first.
+
 ## 1.2.0-dev.1 — remediation
 
 Details, evidence and definitions: `docs/remediation.md`. API differences: `docs/api-changelog.md`.

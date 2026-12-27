@@ -26,6 +26,8 @@ Future<SubmissionOutcome> submitPosting(
   while (outcome is SubmissionUnresolved) {
     // Signed out: the router is already leaving, and the entry will be waiting.
     if (outcome.failure.isUnauthorized || !context.mounted) break;
+    // Read once: the dialog may be redrawn while closing, after a new outcome.
+    final reason = outcome.failure.message;
     final again = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
@@ -34,7 +36,7 @@ Future<SubmissionOutcome> submitPosting(
         child: AlertDialog(
           title: const Text('Not confirmed'),
           content: Text(
-            '${(outcome as SubmissionUnresolved).failure.message}\n\n'
+            '$reason\n\n'
             '$label may or may not have been saved. Trying again is safe: it '
             'will not be recorded twice.',
           ),

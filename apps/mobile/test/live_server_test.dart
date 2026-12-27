@@ -91,9 +91,9 @@ void main() {
 
   test('phase 1: sell from the phone what the browser set up', () async {
     final product = await find(MasterKind.products, 'Shared can');
-    final customer = await app.read(masterRepositoryProvider).create(
+    final customer = parseMaster(
       MasterKind.customers,
-      {'name': 'Shared customer', 'notes': ''},
+      await post('/customers', {'name': 'Shared customer', 'notes': ''}),
     );
     final row = await post('/sales/invoices', {
       'customerId': customer.id,
@@ -149,9 +149,9 @@ void main() {
     final product = await find(MasterKind.products, 'Shared can');
     final cash = await account('Shared cash');
     final bank = await account('Shared bank');
-    final supplier = await app.read(masterRepositoryProvider).create(
+    final supplier = parseMaster(
       MasterKind.suppliers,
-      {'name': 'Shared supplier', 'notes': ''},
+      await post('/suppliers', {'name': 'Shared supplier', 'notes': ''}),
     );
     final categories = await app
         .read(registerRepositoryProvider)
@@ -395,4 +395,41 @@ void main() {
       expect(await stock((await find(MasterKind.products, name)).id), units);
     }
   }, skip: _phase == '5' ? false : 'Run by the API suite.');
+
+  // The other half is apps/api/test/request-safety-database.test.mjs. Its link
+  // records a `lost` request but drops the answer, and keeps a `late` one back.
+  test('phase 6: lost answers and late arrivals', () async {
+    final submissions = app.read(submissionsProvider.notifier);
+    Future<PendingSubmission> lose(
+      String path,
+      Map<String, dynamic> body,
+    ) async {
+      final outcome = await submissions.send(
+        path: path,
+        body: body,
+        label: 'Live',
+      );
+      return (outcome as SubmissionUnresolved).pending;
+    }
+
+    for (final path in ['/customers', '/suppliers', '/products']) {
+      final pending = await lose(path, {'name': 'Once', 'notes': 'lost'});
+      expect(await submissions.retry(pending), isA<SubmissionSaved>());
+    }
+    final cash = await account('Shared cash');
+    Map<String, dynamic> put(String amount, String notes) => {
+      'kind': 'CONTRIBUTION',
+      'date': today,
+      'reference': '',
+      'accountId': cash.id,
+      'amount': amount,
+      'notes': notes,
+    };
+    final recorded = await lose('/erp/transactions', put('30.00', 'lost'));
+    expect(await submissions.discard(recorded), isFalse);
+    final late = await lose('/erp/transactions', put('50.00', 'late'));
+    expect(await submissions.discard(late), isTrue);
+    await post('/erp/transactions', put('50.00', 'again'));
+    expect(app.read(submissionsProvider), isEmpty);
+  }, skip: _phase == '6' ? false : 'Run by the API suite.');
 }

@@ -65,7 +65,7 @@ function describe(path:string, body:Record<string,unknown>) {
   const name = path.endsWith('/reverse')||path.endsWith('/cancel') ? 'reversal' : path.endsWith('/issue') ? 'issue of a draft'
     : path.endsWith('/returns') ? 'return of goods' : path.endsWith('/cost-corrections') ? 'cost of damaged stock' : path.endsWith('/release') ? 'removal of an allocation' : path==='/erp/allocations' ? 'allocation of a payment'
     : path==='/sales/invoices' ? 'sales invoice' : path==='/sales/receipts' ? 'invoice payment'
-    : path==='/finished-stock/opening' ? 'opening stock' : path.startsWith('/erp/registers') ? 'new '+path.split('/').at(-1) : kind;
+    : path==='/finished-stock/opening' ? 'opening stock' : ['/customers','/suppliers','/products'].includes(path) ? `new ${path.slice(1,-1)} ${String(body.name)}` : path.startsWith('/erp/registers') ? 'new '+path.split('/').at(-1) : kind;
   const amount = typeof body.amount==='string' ? ' of PKR '+body.amount : '';
   const date = typeof body.date==='string' ? ' dated '+body.date : '';
   return name[0].toUpperCase()+name.slice(1)+amount+date;
@@ -87,19 +87,40 @@ export async function sendPosting(path:string, method:string, body:object & {req
     settle();
     return response;
   } catch (error) {
-    if (provesUnsaved(error,repeated)) settle();
-    else {sending.delete(requestId);publish();}
+    if (!provesUnsaved(error,repeated)) {sending.delete(requestId);publish();throw error;}
+    // This attempt was refused, but an earlier one may still be on its way and
+    // succeed. The user is about to correct and resend, so make sure.
+    if (repeated && (error as BusinessError).code!=='REQUEST_DISCARDED') {
+      let recorded: string|undefined;
+      try {recorded = await giveUp(requestId);}
+      catch {sending.delete(requestId);publish();throw new BusinessError(0,'The save could not be confirmed. Try again.');}
+      // The same request again answers with the whole record.
+      if (recorded) {settle();return await request(path,method,body).catch(() => ({data:{id:recorded}}));}
+    }
+    settle();
     throw error;
   }
 }
 export const finish = (item:Pending) => sendPosting(item.path,item.method,item.body as {requestId:string});
 
-/// Drops an entry after asking the server about it. Returns false when it had
-/// been recorded after all.
+/// Has the server refuse this key from now on. Returns the id of what it had
+/// recorded, or undefined once nothing was and nothing can be.
+///
+/// Asking whether a record exists would not do: an attempt can still be waiting
+/// its turn there, or not have arrived.
+async function giveUp(requestId:string): Promise<string|undefined> {
+  const response = await request('/erp/requests/discard','POST',{requestId}) as {data?:{committed?:unknown;resultId?:unknown}}|null;
+  const result = response?.data;
+  if (result?.committed===false) return undefined;
+  if (result?.committed===true && typeof result.resultId==='string') return result.resultId;
+  throw new BusinessError(0,'Unexpected response from the CRM.');
+}
+
+/// Drops an entry once the server guarantees it can no longer be recorded.
+/// Returns false when it had been recorded after all.
 export async function discard(item:Pending) {
   const user = owner;
-  const response = await request('/erp/requests/'+encodeURIComponent(item.requestId)) as {data?:{committed?:unknown}}|null;
-  if (typeof response?.data?.committed!=='boolean') throw new BusinessError(0,'Unexpected response from the CRM.');
+  const recorded = await giveUp(item.requestId);
   if (user) write(user,read(user).filter(other=>other.requestId!==item.requestId));
-  return !response.data.committed;
+  return recorded===undefined;
 }

@@ -24,15 +24,6 @@ class MasterRepository {
   Future<MasterRecord> get(MasterKind kind, String id) async =>
       parseMaster(kind, await _client.record('/${kind.path}/$id'));
 
-  Future<MasterRecord> create(
-    MasterKind kind,
-    Map<String, dynamic> body,
-  ) async => parseMaster(
-    kind,
-    (await _client.post('/${kind.path}', body: body))['data']
-        as Map<String, dynamic>,
-  );
-
   Future<MasterRecord> update(
     MasterKind kind,
     String id,

@@ -134,7 +134,8 @@ final submissionsProvider =
       SubmissionController.new,
     );
 
-/// The only route by which this app sends a posting that moves money or stock.
+/// The only route by which this app sends a posting that moves money or stock,
+/// or creates a customer, supplier or product.
 class SubmissionController extends Notifier<List<PendingSubmission>> {
   /// Everything in storage, including other accounts' entries on this phone.
   List<PendingSubmission> _all = const [];
@@ -256,6 +257,19 @@ class SubmissionController extends Notifier<List<PendingSubmission>> {
       return SubmissionSaved(data.cast<String, dynamic>());
     } on ApiException catch (failure) {
       if (_isFinal(failure, retrying: _uncertain.contains(key))) {
+        // This attempt was refused, but an earlier one may still be on its way
+        // and succeed. The user is about to correct and resend, so make sure.
+        if (_uncertain.contains(key) && failure.code != 'REQUEST_DISCARDED') {
+          try {
+            final recorded = await _giveUp(key);
+            if (recorded != null) {
+              await _settle(key);
+              return SubmissionSaved({'id': recorded});
+            }
+          } on ApiException catch (unsure) {
+            return SubmissionUnresolved(pending, unsure);
+          }
+        }
         await _settle(key);
         return SubmissionRejected(failure);
       }
@@ -296,22 +310,38 @@ class SubmissionController extends Notifier<List<PendingSubmission>> {
     return _save();
   }
 
-  /// Whether the server holds this posting. False is not final: an attempt can
-  /// still be waiting its turn there.
-  Future<bool> wasRecorded(PendingSubmission pending) async {
-    final result = await _client.record('/erp/requests/${pending.requestId}');
-    if (result['committed'] != true) return false;
-    await _settle(pending.requestId);
-    if (ref.mounted) _publish();
-    return true;
+  /// Has the server refuse this key from now on. Returns the id of what it had
+  /// recorded, or null once nothing was and nothing can be.
+  ///
+  /// Asking whether a record exists would not do: an attempt can still be
+  /// waiting its turn there, or not have arrived. Throws unless the server says
+  /// so in plain words; until then the entry has to be kept.
+  Future<String?> _giveUp(String key) async {
+    final reply = await _client.post(
+      '/erp/requests/discard',
+      body: {'requestId': key},
+    );
+    final result = reply['data'];
+    if (result is Map && result['requestId'] == key) {
+      if (result['committed'] == false) return null;
+      if (result['committed'] == true && result['resultId'] is String) {
+        return result['resultId'] as String;
+      }
+    }
+    throw ApiException(
+      statusCode: 200,
+      code: 'UNEXPECTED_RESPONSE',
+      message: 'The CRM sent an answer this app could not read.',
+    );
   }
 
   /// Forgets an entry. Returns false, having settled it, if the server turned
-  /// out to have recorded it. Throws when the server cannot be asked.
+  /// out to have recorded it. Throws, keeping it, when the server cannot be
+  /// asked.
   Future<bool> discard(PendingSubmission pending) async {
-    if (await wasRecorded(pending)) return false;
+    final recorded = await _giveUp(pending.requestId);
     await _settle(pending.requestId);
     if (ref.mounted) _publish();
-    return true;
+    return recorded == null;
   }
 }

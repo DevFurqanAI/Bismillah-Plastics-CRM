@@ -57,6 +57,7 @@ export const transactionSchema = z.discriminatedUnion('kind', [
     .refine(v => v.accountId !== v.destinationId, {path: ['destinationId'], message: 'Choose a different destination.'}),
 ]);
 export const postingSchema = z.strictObject({requestId: id, ...paymentSelection}).refine(v => Boolean(v.accountId) === (parseMoney(v.paid) > 0n));
+export const discardSchema = z.strictObject({requestId: id});
 export const reversalSchema = z.strictObject({requestId: id, date, notes: text(500).min(1)});
 const distinctLines = (rows: {lineId: string}[]) => new Set(rows.map(row => row.lineId)).size === rows.length;
 const returnLine = {lineId: id, quantity};

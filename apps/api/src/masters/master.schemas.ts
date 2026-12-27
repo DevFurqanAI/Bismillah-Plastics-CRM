@@ -19,6 +19,11 @@ export const partySchema = z.strictObject({ ...base,
   email: text(254).pipe(z.union([z.literal(''),z.email()])).default(''),
   address: text(300).default(''), city: text(100).default(''),
 });
+// Optional, so that clients from before it keep working. With it, a repeated
+// create returns the first record instead of making a second.
+const requestId = z.uuid().optional();
+export const productCreateSchema = productSchema.extend({requestId});
+export const partyCreateSchema = partySchema.extend({requestId});
 const revision = z.number().int().min(1).max(2147483646);
 export const productUpdateSchema = productSchema.extend({revision});
 export const partyUpdateSchema = partySchema.extend({revision});
@@ -31,6 +36,8 @@ export const listSchema = paginationSchema.extend({
 export type ListQuery = z.output<typeof listSchema>;
 export type ProductInput = z.output<typeof productSchema>;
 export type PartyInput = z.output<typeof partySchema>;
+export type ProductCreateInput = z.output<typeof productCreateSchema>;
+export type PartyCreateInput = z.output<typeof partyCreateSchema>;
 export type StatusInput = z.output<typeof statusSchema>;
 // Escape PostgreSQL LIKE wildcards so a literal search is always literal.
 export function literalSearch(value:string) { return value.replace(/[\\%_]/g, c => '\\'+c); }

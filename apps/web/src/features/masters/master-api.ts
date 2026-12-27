@@ -27,7 +27,7 @@ export async function request(path:string,method='GET',body?:object,signal?:Abor
  }catch(e){if(e instanceof BusinessError)throw e;throw new BusinessError(0,method==='GET'?'Cannot load records. Check the connection and retry.':'The save could not be confirmed. Check the record before trying again.');}
  finally{clearTimeout(timer);signal?.removeEventListener('abort',abort);}
 }
-function parseRow(kind:MasterKind,x:unknown):MasterRecord{
+export function parseMaster(kind:MasterKind,x:unknown):MasterRecord{
  const fail=()=>{throw new BusinessError(0,'Unexpected record response.');};
  if(!record(x))return fail();
  for(const key of ['id','name','notes','createdAt','updatedAt'])if(typeof x[key]!=='string')return fail();
@@ -44,10 +44,9 @@ export async function listMasters(kind:MasterKind,q:ListQuery,signal?:AbortSigna
  if(!record(x)||!Array.isArray(x.data)||!record(x.meta))throw new BusinessError(0,'Unexpected list response.');
  const {page,pageSize,total,totalPages}=x.meta;
  if(typeof page!=='number'||typeof pageSize!=='number'||typeof total!=='number'||typeof totalPages!=='number'||![page,pageSize,total,totalPages].every(Number.isSafeInteger)||page!==q.page||pageSize!==q.pageSize||total<0||totalPages!==Math.ceil(total/pageSize)||x.data.length>pageSize)throw new BusinessError(0,'Unexpected pagination response.');
- return {data:x.data.map(row=>parseRow(kind,row)),meta:{page,pageSize,total,totalPages}};
+ return {data:x.data.map(row=>parseMaster(kind,row)),meta:{page,pageSize,total,totalPages}};
 }
-async function single(kind:MasterKind,path:string,method='GET',body?:object,signal?:AbortSignal){const x=await request('/'+kind+path,method,body,signal);if(!record(x))throw new BusinessError(0,'Unexpected record response.');return parseRow(kind,x.data);}
+async function single(kind:MasterKind,path:string,method='GET',body?:object,signal?:AbortSignal){const x=await request('/'+kind+path,method,body,signal);if(!record(x))throw new BusinessError(0,'Unexpected record response.');return parseMaster(kind,x.data);}
 export const getMaster=(kind:MasterKind,id:string,signal?:AbortSignal)=>single(kind,'/'+encodeURIComponent(id),'GET',undefined,signal);
-export const createMaster=(kind:MasterKind,body:object)=>single(kind,'','POST',body);
 export const updateMaster=(kind:MasterKind,id:string,body:object)=>single(kind,'/'+encodeURIComponent(id),'PATCH',body);
 export const setMasterStatus=(kind:MasterKind,id:string,revision:number,isActive:boolean)=>single(kind,'/'+encodeURIComponent(id)+'/status','PATCH',{revision,isActive});

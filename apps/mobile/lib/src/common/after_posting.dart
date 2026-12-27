@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../dashboard/dashboard_repository.dart';
+import '../masters/master_repository.dart';
 import '../registers/register_repository.dart';
 import '../reports/profit_loss_screen.dart';
 import '../reports/reports_screen.dart';
@@ -26,6 +27,7 @@ void refreshAfterPosting(WidgetRef ref) {
   ref.invalidate(ledgerProvider);
   ref.invalidate(openItemsProvider);
   ref.invalidate(registerListProvider);
+  ref.invalidate(masterListProvider);
   ref.invalidate(dashboardSummaryProvider);
   ref.invalidate(profitLossProvider);
   ref.invalidate(breakdownProvider);

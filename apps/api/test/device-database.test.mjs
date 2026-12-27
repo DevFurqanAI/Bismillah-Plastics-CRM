@@ -38,6 +38,18 @@ test('a working day on a real Android system', { skip: !device && 'set BP_DEVICE
       if (what === 'down') down = true;
       if (what === 'up') down = false;
       if (what === 'log') console.log('✔ device: ' + decodeURIComponent(detail));
+      if (what === 'back') {
+        // Android's first Back only puts the keyboard away.
+        const typing = () => /mInputShown=true/.test(adb('shell', 'dumpsys', 'input_method'));
+        // It may still be opening, just after something was typed.
+        for (let i = 0; i < 30 && !typing(); i++) await new Promise(resolve => setTimeout(resolve, 100));
+        if (typing()) {
+          adb('shell', 'input', 'keyevent', '4');
+          for (let i = 0; i < 20 && typing(); i++) await new Promise(resolve => setTimeout(resolve, 100));
+          console.log('✔ device: Back put the keyboard away');
+        }
+        adb('shell', 'input', 'keyevent', '4');
+      }
       if (what === 'done') finish(decodeURIComponent(detail));
       if (what === 'code') await live.db.appUser.updateMany({ where: { id: owner.id }, data: { mfaLastStep: 0n } });
       return response.end({ email: owner.email, password, code: what === 'code' ? live.code(owner) : '' }[what] ?? 'ok');
@@ -61,7 +73,8 @@ test('a working day on a real Android system', { skip: !device && 'set BP_DEVICE
     const log = adb('logcat', '-d');
     if (result !== 'passed') console.log(log.split('\n').filter(line => / I flutter/.test(line)).slice(-60).join('\n'));
     assert.equal(result, 'passed');
-    assert.deepEqual(lost, [['/api/v1/erp/transactions', 201]], 'one posting was recorded without the phone hearing of it');
+    assert.deepEqual(lost, [['/api/v1/erp/transactions', 201], ['/api/v1/customers', 201]], 'recorded without the phone hearing of it');
+    assert.equal(await live.db.customer.count({ where: { name: 'Once Traders' } }), 1);
 
     // Nothing private may reach the system log or readable preferences.
     for (const secret of [password, owner.email, 'Ravi Traders', 'Bearer ']) assert.ok(!log.includes(secret), 'the device log contains ' + secret);

@@ -178,6 +178,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/settings',
         builder: (context, state) => const SettingsScreen(),
+        onExit: (context, state) => confirmLeavingSettings(context),
       ),
       GoRoute(
         path: '/administration',

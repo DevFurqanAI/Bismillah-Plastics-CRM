@@ -5,7 +5,7 @@ import { businessDateAt } from '../common/utils/business-date.js';
 import { formatMoney, parseMoney } from '../common/utils/money.js';
 import { paginated, paginationOffset, single } from '../common/pagination/pagination.js';
 import { documentNumber, literalSearch } from '../masters/master.schemas.js';
-import { active, checkAccount, conflict, day, found, issuedAs, lockedProduct, moveStock, paymentAccount, post, totals, type Tx } from './posting.js';
+import { active, checkAccount, conflict, day, DISCARDED, discardRequest, found, issuedAs, lockedProduct, moveStock, paymentAccount, post, totals, type Tx } from './posting.js';
 import { allocate, billSettled, creditsAt, documentsAt, loadTransaction, moneyOf, readTransaction, refund, release, transactionDetail as detail, viewTransaction, type Scope } from './settlement.js';
 import type { AllocationInput, LedgerQuery, Listing, OpenItemsQuery, PostingInput, ReleaseInput, ReversalInput, TransactionInput, CostCorrectionInput } from './erp.schemas.js';
 
@@ -66,6 +66,15 @@ export class ErpService {
   /// settles it. Another account's request is reported as not committed.
   async request(id: string, actorId: string) {
     const row = await this.db().erpRequest.findFirst({where: {id, actorId}});
+    return this.requestResult(id, row?.action === DISCARDED ? null : row);
+  }
+
+  /// Gives a submission up. Unlike the lookup, `committed: false` is final here.
+  async discardRequest(id: string, actorId: string) {
+    return this.requestResult(id, await discardRequest(this.db(), id, actorId));
+  }
+
+  private requestResult(id: string, row: {action: string | null; resultId: string; createdAt: Date} | null) {
     return single({requestId: id, committed: row !== null, action: row?.action ?? null, resultId: row?.resultId ?? null, committedAt: row?.createdAt ?? null});
   }
 

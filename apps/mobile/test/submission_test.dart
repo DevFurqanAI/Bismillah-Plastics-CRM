@@ -93,6 +93,15 @@ const saved = Reply(201, {
   'data': {'id': 'r1'},
 });
 
+/// What the server answers when asked to give a request up.
+Reply gaveUp(Seen request, {required bool committed}) => Reply(200, {
+  'data': {
+    'requestId': request.body!['requestId'],
+    'committed': committed,
+    'resultId': committed ? 'r1' : null,
+  },
+});
+
 void main() {
   group('A posting with no known result', () {
     test('survives the app being killed and is finished once', () async {
@@ -151,17 +160,13 @@ void main() {
       expect(phone.sent[1], phone.sent[0]);
     });
 
-    test('is discarded only when the server has no record of it', () async {
+    test('is discarded only once the server will never record it', () async {
       var committed = true;
-      final phone = Phone((request) {
-        if (!request.path.startsWith('/erp/requests/')) return const Lost();
-        return Reply(200, {
-          'data': {
-            'requestId': request.path.split('/').last,
-            'committed': committed,
-          },
-        });
-      });
+      final phone = Phone(
+        (request) => request.path.endsWith('/discard')
+            ? gaveUp(request, committed: committed)
+            : const Lost(),
+      );
       await phone.launch();
       await phone.pay();
       expect(await phone.submissions.discard(phone.waiting.single), isFalse);
@@ -170,6 +175,13 @@ void main() {
       await phone.pay();
       committed = false;
       expect(await phone.submissions.discard(phone.waiting.single), isTrue);
+      // A lookup cannot tell a dead request from one still on its way.
+      expect(
+        phone.server.seen.where(
+          (r) => r.method == 'GET' && r.path.startsWith('/erp/requests/'),
+        ),
+        isEmpty,
+      );
 
       await phone.pay();
       phone.offline = true;
@@ -177,6 +189,72 @@ void main() {
         phone.submissions.discard(phone.waiting.single),
         throwsA(anything),
       );
+      expect(phone.waiting, hasLength(1));
+    });
+
+    test('is kept when the server does not promise anything', () async {
+      for (final reply in [
+        Reply.error(404, 'NOT_FOUND'),
+        Reply.error(503, 'DATABASE_UNAVAILABLE'),
+        const Reply(200, {'ok': true}),
+        const Reply(200, {
+          'data': {'requestId': 'another', 'committed': false},
+        }),
+      ]) {
+        final phone = Phone(
+          (request) => request.path.endsWith('/discard') ? reply : const Lost(),
+        );
+        await phone.launch();
+        await phone.pay();
+        await expectLater(
+          phone.submissions.discard(phone.waiting.single),
+          throwsA(anything),
+        );
+        expect(phone.waiting, hasLength(1));
+        expect(phone.journal.saved, hasLength(1));
+      }
+    });
+
+    test('a lost answer to the discard leaves an entry that is safe', () async {
+      final phone = Phone((_) => const Lost());
+      await phone.launch();
+      await phone.pay();
+      await expectLater(
+        phone.submissions.discard(phone.waiting.single),
+        throwsA(anything),
+      );
+      phone.app.dispose();
+      await phone.launch();
+      phone.onPost = (_) => Reply.error(409, 'REQUEST_DISCARDED');
+      expect(
+        await phone.submissions.retry(phone.waiting.single),
+        isA<SubmissionRejected>(),
+      );
+      expect(phone.waiting, isEmpty);
+    });
+
+    test('a refused retry does not trust that the first try is dead', () async {
+      Future<(Phone, SubmissionOutcome)> refused(
+        Reply Function(Seen) discard,
+      ) async {
+        final phone = Phone((_) => const Lost());
+        await phone.launch();
+        await phone.pay();
+        phone.onPost = (request) => request.path.endsWith('/discard')
+            ? discard(request)
+            : Reply.error(409, 'INSUFFICIENT_FUNDS');
+        return (phone, await phone.submissions.retry(phone.waiting.single));
+      }
+
+      var (phone, outcome) = await refused((r) => gaveUp(r, committed: false));
+      expect(outcome, isA<SubmissionRejected>());
+      expect(phone.waiting, isEmpty);
+      // The first try got in between the refusal and the question.
+      (phone, outcome) = await refused((r) => gaveUp(r, committed: true));
+      expect((outcome as SubmissionSaved).data['id'], 'r1');
+      expect(phone.waiting, isEmpty);
+      (phone, outcome) = await refused((_) => const Lost());
+      expect(outcome, isA<SubmissionUnresolved>());
       expect(phone.waiting, hasLength(1));
     });
   });
@@ -188,7 +266,9 @@ void main() {
       final first = await phone.pay();
       phone.onPost = (_) => const Lost();
       final lost = await phone.pay() as SubmissionUnresolved;
-      phone.onPost = (_) => second;
+      phone.onPost = (request) => request.path.endsWith('/discard')
+          ? gaveUp(request, committed: false)
+          : second;
       return (first, await phone.submissions.retry(lost.pending));
     }
 

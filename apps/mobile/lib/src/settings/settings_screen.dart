@@ -3,6 +3,7 @@ import 'dart:async';
 import '../common/build_info.dart';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/api_exception.dart';
@@ -51,6 +52,21 @@ final settingsProvider = FutureProvider<BusinessSettings>((ref) async {
       .record('/erp/settings');
   return BusinessSettings.fromJson(body);
 });
+
+/// Asks the open settings form whether it holds unsaved edits. Null while none
+/// is open.
+final _unsavedEdits = Provider((ref) => ValueNotifier<bool Function()?>(null));
+
+/// Decides whether the settings route may be left.
+///
+/// The menu replaces the screen instead of popping it, which the form cannot
+/// hear, so the router asks here. Signing out is not held up.
+Future<bool> confirmLeavingSettings(BuildContext context) async {
+  final container = ProviderScope.containerOf(context, listen: false);
+  if (container.read(authControllerProvider) is! AuthSignedIn) return true;
+  final edited = container.read(_unsavedEdits).value;
+  return edited == null || !edited() || await confirmDiscard(context);
+}
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
@@ -118,12 +134,21 @@ class _SettingsFormState extends ConsumerState<_SettingsForm> {
 
   /// Re-baselined after each successful save, because this screen stays open:
   /// editing again afterwards has to warn again.
-  late String _baseline = _snapshot();
+  late String _baseline;
+  late final ValueNotifier<bool Function()?> _edits;
 
   bool _hasChanges() => _snapshot() != _baseline;
 
   @override
+  void initState() {
+    super.initState();
+    _baseline = _snapshot();
+    _edits = ref.read(_unsavedEdits)..value = _hasChanges;
+  }
+
+  @override
   void dispose() {
+    if (_edits.value == _hasChanges) _edits.value = null;
     for (final controller in [_name, _phone, _email, _address, _footer]) {
       controller.dispose();
     }
@@ -174,8 +199,16 @@ class _SettingsFormState extends ConsumerState<_SettingsForm> {
     final theme = Theme.of(context);
     final canWrite = ref.watch(permissionsProvider).contains('erp.write');
 
-    return UnsavedChangesGuard(
-      hasChanges: _hasChanges,
+    // Opened from the menu, so nothing lies beneath and Back leaves the app.
+    // Android only hands Back over to a screen that claims it, as this does.
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) async {
+        if (didPop) return;
+        if (!_hasChanges() || await confirmDiscard(context)) {
+          await SystemNavigator.pop();
+        }
+      },
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [

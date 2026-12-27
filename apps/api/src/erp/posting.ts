@@ -76,6 +76,29 @@ export async function issuedAs(tx: Pick<Tx, 'businessSettings'>, party?: Party |
     party: party ? {name: party.name, address: party.address, city: party.city, phone: party.phone, email: party.email} : null};
 }
 
+/// Marks a request key that its owner gave up before anything was recorded.
+export const DISCARDED = 'DISCARDED';
+
+/// Gives up a request key for good, unless its posting was recorded.
+///
+/// Looking for a record is not enough: the original can still be waiting for
+/// the lock, or not have arrived. This waits its turn behind whatever is being
+/// posted, then takes the key itself, so an original that comes later is
+/// refused. Returns the recorded request, or null once the key is dead.
+export async function discardRequest(db: PrismaClient, id: string, actorId: string) {
+  return db.$transaction(async tx => {
+    await lockPosting(tx);
+    await requireActor(tx, actorId, 'erp.write');
+    const prior = await tx.erpRequest.findUnique({where: {id}});
+    if (prior && prior.actorId !== actorId) conflict('REQUEST_REUSED', 'This submission key is already used.');
+    if (prior) return prior.action === DISCARDED ? null : prior;
+    // No result exists, so the key stands in for it. No posting can have this
+    // fingerprint, which also stops an API from before this rule.
+    await tx.erpRequest.create({data: {id, actorId, fingerprint: DISCARDED, resultId: id, action: DISCARDED}});
+    return null;
+  }, {timeout: POSTING_TIMEOUT_MS, maxWait: 10000});
+}
+
 export async function post<T>(
   db: PrismaClient, action: string, actorId: string, permission: Permission, input: {requestId: string},
   create: (tx: Tx) => Promise<string>, read: (tx: Tx, id: string) => Promise<T>,
@@ -86,6 +109,9 @@ export async function post<T>(
     await requireActor(tx, actorId, permission);
     const prior = await tx.erpRequest.findUnique({where: {id: input.requestId}});
     if (prior) {
+      if (prior.actorId === actorId && prior.action === DISCARDED) {
+        conflict('REQUEST_DISCARDED', 'This entry was discarded and has not been saved. Enter it again if it is still needed.');
+      }
       if (prior.actorId !== actorId || prior.fingerprint !== fingerprint) {
         conflict('REQUEST_REUSED', 'This submission key is already used.');
       }

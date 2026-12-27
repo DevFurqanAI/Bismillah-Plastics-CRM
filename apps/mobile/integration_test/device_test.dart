@@ -209,6 +209,44 @@ void main() {
     await see(find.textContaining('4,500.00'));
     await step('expense posted');
 
+    // Android's own Back button, on a form that was just typed into.
+    await open('Customers');
+    await tap(find.byType(FloatingActionButton));
+    await type(field('Name *'), 'Once Traders');
+    await control('back');
+    await see(find.text('Discard unsaved changes?'));
+    await tap(find.text('Keep editing'));
+    await see(find.text('Once Traders'));
+    await step('Back asks before losing a form');
+    await control('lose');
+    await tester.scrollUntilVisible(
+      find.text('Create customer'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tap(find.text('Create customer'));
+    await see(find.text('Not confirmed'));
+    await tap(find.text('Try again'));
+    await see(find.text('Customer created.'));
+    await step('customer created once after a lost answer');
+    await tap(find.byType(FloatingActionButton));
+    await see(field('Name *'));
+    await control('back');
+    await tester.pump(const Duration(seconds: 1));
+    expect(field('Name *'), findsNothing, reason: 'nothing was typed');
+
+    // Settings has no screen beneath it: Back would leave the app.
+    await open('Settings');
+    await type(field('Phone'), '0311');
+    await control('back');
+    await see(find.text('Discard unsaved changes?'));
+    await tap(find.text('Keep editing'));
+    await open('Customers');
+    await see(find.text('Discard unsaved changes?'));
+    await tap(find.text('Discard'));
+    await see(find.byType(FloatingActionButton));
+    await step('settings ask before losing an edit');
+
     // No connection at all, then back.
     await control('down');
     await open('Customers');

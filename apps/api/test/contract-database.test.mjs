@@ -65,6 +65,7 @@ test('API-02: real replies from every operation match the published contract', (
     '/finished-stock', `/finished-stock/${product.id}/movements`, '/access/me', '/access/users/summary', '/auth/me', '/auth/recovery', '/auth/sessions', '/health', '/health/ready',
     ...['customers/' + customer.id, 'suppliers/' + supplier.id, 'accounts/' + cash.id].map(path => '/erp/ledgers/' + path),
     ...['customer-sales', 'product-sales', 'supplier-purchases', 'product-production', 'employee-production', 'customer-balances', 'supplier-balances'].map(group => '/erp/reports/breakdown?group=' + group)]) await call(path);
+  await call('/erp/requests/discard', { method: 'POST', status: 200, body: { requestId: randomUUID() } });
   await call('/products/' + randomUUID(), { status: 404 });
   await call('/products?bogus=1', { status: 400 });
 

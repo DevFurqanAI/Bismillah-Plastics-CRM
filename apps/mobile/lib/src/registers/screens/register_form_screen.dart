@@ -33,7 +33,10 @@ class _RegisterFormScreenState extends ConsumerState<RegisterFormScreen> {
   bool _busy = false;
   bool _submitted = false;
   Map<String, List<String>> _fieldErrors = const {};
-  late final String _initial = _snapshot();
+
+  /// What the form held when it opened. Taken in [initState]: a lazy field would
+  /// be read for the first time on the way out, after the edits.
+  late final String _initial;
 
   /// Everything the form can change, in one comparable string.
   String _snapshot() => [
@@ -80,6 +83,7 @@ class _RegisterFormScreenState extends ConsumerState<RegisterFormScreen> {
         'notes': TextEditingController(text: employee?.notes ?? ''),
       },
     };
+    _initial = _snapshot();
   }
 
   @override

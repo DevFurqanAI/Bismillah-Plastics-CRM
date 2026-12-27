@@ -45,8 +45,8 @@ flutter analyze
 flutter test
 ```
 
-Five tests in `live_server_test.dart` are skipped here. They need a server, and
-run with `npm run test:db:isolated -w @bp/api -- mobile-client acceptance` from the root.
+Six tests in `live_server_test.dart` are skipped here. They need a server, and
+run with `npm run test:db:isolated -w @bp/api -- mobile-client acceptance request-safety` from the root.
 
 `layout_test.dart` opens every screen on small phones and with large text, using
 replies recorded from the real API in `test/support/month.json`.

@@ -2,6 +2,15 @@
 
 `openapi-v1.json` is the contract. A test fails if it differs from the code, and another checks real replies against it.
 
+## 1.2.0, maintenance update
+
+Only additions. No migration. Deploy the API before the web app and the phones.
+
+- `POST /erp/requests/discard` with `requestId` gives up a submission for good. `committed: false` is final here: if the original still arrives it is refused with
+  409 `REQUEST_DISCARDED`. `committed: true` means it had been recorded. Clients must use this, not the lookup, before letting someone enter it again.
+- `POST /customers`, `/suppliers` and `/products` accept an optional `requestId`. The same body under the same key returns the first record. Without
+  a key they work as before.
+
 ## 1.2.0
 
 No operation, field or parameter was removed.
