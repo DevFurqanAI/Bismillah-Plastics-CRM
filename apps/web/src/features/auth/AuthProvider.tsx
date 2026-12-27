@@ -1,9 +1,11 @@
 import { createContext, useContext, useEffect, useRef, useState, useCallback } from 'react';
 import type { ReactNode } from 'react';
+import { onAccessStale } from '../masters/master-api';
+import { openJournal } from '../../app/submissions';
 import { AuthError, loadSession, request, parseChallenge, parseRecoveryCodes, type Challenge } from './auth-api';
 type Session = Awaited<ReturnType<typeof loadSession>>;
-type State = { kind:'checking'|'guest'|'unavailable'|'logout-unconfirmed' } | { kind:'ready'; session:Session } | {kind:'mfa'; challenge:Challenge; email:string};
-type Context = { state:State; busy:boolean; message:string; refresh:(silent?:boolean)=>Promise<void>; login:(email:string,password:string)=>Promise<void>; logout:()=>Promise<void>; verify:(code:string)=>Promise<void>; recover:(code:string)=>Promise<void>; generateRecovery:(password:string,code:string)=>Promise<string[]>; cancel:()=>Promise<void> };
+type State = { kind:'checking'|'guest'|'unavailable'|'logout-unconfirmed'; notice?:string } | { kind:'ready'; session:Session } | {kind:'mfa'; challenge:Challenge; email:string};
+type Context = { state:State; busy:boolean; message:string; refresh:(silent?:boolean)=>Promise<void>; login:(email:string,password:string)=>Promise<void>; logout:()=>Promise<void>; verify:(code:string)=>Promise<void>; recover:(code:string)=>Promise<void>; generateRecovery:(password:string,code:string)=>Promise<string[]>; cancel:()=>Promise<void>; changePassword:(password:string,nextPassword:string,code:string)=>Promise<void> };
 const AuthContext = createContext<Context|null>(null);
 export function useAuth() { const value=useContext(AuthContext); if (!value) throw new Error('Missing AuthProvider'); return value; }
 export function AuthProvider({children}:{children:ReactNode}) {
@@ -42,6 +44,9 @@ export function AuthProvider({children}:{children:ReactNode}) {
     document.addEventListener('visibilitychange',focus);
     return()=>{clearInterval(timer);document.removeEventListener('visibilitychange',focus);};
   },[state,refresh]);
+  const account=state.kind==='ready'?state.session.identity.data.id:undefined;
+  useEffect(()=>{openJournal(account);},[account]);
+  useEffect(()=>{onAccessStale(()=>void refresh(true));return()=>onAccessStale(()=>{});},[refresh]);
   async function login(email:string,password:string){
     if(running.current)return; running.current=true;setBusy(true);setMessage('');
     try {const challenge=parseChallenge(await request('/auth/login',{email:email.trim(),password}));setState({kind:'mfa',challenge,email:email.trim().toLowerCase()});}
@@ -66,6 +71,13 @@ export function AuthProvider({children}:{children:ReactNode}) {
       return codes;
     }finally{running.current=false;setBusy(false);}
   }
+  async function changePassword(password:string,nextPassword:string,code:string){
+    if(running.current||state.kind!=='ready')throw new AuthError(0,'Another authentication operation is running.');
+    running.current=true;setBusy(true);setMessage('');
+    // Success ends every session, this one included.
+    try{await request('/auth/password/change',{password,nextPassword,code});setState({kind:'guest',notice:'Password changed. Sign in with your new password.'});}
+    finally{running.current=false;setBusy(false);}
+  }
   async function recover(code:string){
     if(running.current||state.kind!=='mfa'||state.challenge.kind!=='verify')return;running.current=true;setBusy(true);setMessage('');
     try{const challenge=parseChallenge(await request('/auth/mfa/recover',{challenge:state.challenge.challenge,code:code.trim()}));if(challenge.kind!=='enroll')throw new AuthError(0,'Unexpected recovery response.');setState({kind:'mfa',challenge,email:state.email});}
@@ -84,5 +96,5 @@ export function AuthProvider({children}:{children:ReactNode}) {
     catch{setState({kind:'logout-unconfirmed'});setMessage('Sign-out could not be confirmed. Retry sign-out before leaving this device.');}
     finally{running.current=false;setBusy(false);}
   }
-  return <AuthContext.Provider value={{state,busy,message,refresh,login,logout,verify,recover,generateRecovery,cancel}}>{children}</AuthContext.Provider>;
+  return <AuthContext.Provider value={{state,busy,message,refresh,login,logout,verify,recover,generateRecovery,cancel,changePassword}}>{children}</AuthContext.Provider>;
 }

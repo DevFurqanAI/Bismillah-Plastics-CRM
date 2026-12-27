@@ -1,9 +1,7 @@
 import 'package:decimal/decimal.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:uuid/uuid.dart';
 
 import '../../api/api_exception.dart';
 import '../../auth/auth_controller.dart';
@@ -11,8 +9,11 @@ import '../../common/business_date.dart';
 import '../../common/money.dart';
 import '../../common/screens/not_found_screen.dart';
 import '../../common/widgets/async_view.dart';
-import '../../registers/register_models.dart';
-import '../../registers/register_repository.dart';
+import '../../common/widgets/posting_dialogs.dart';
+import '../../common/widgets/submission_ui.dart';
+import '../../transactions/screens/return_screen.dart';
+import '../../transactions/settlement.dart';
+import '../../transactions/settlement_widgets.dart';
 import '../sales_models.dart';
 import '../sales_repository.dart';
 
@@ -56,175 +57,131 @@ class _DetailState extends ConsumerState<_Detail> {
 
   Invoice get invoice => widget.invoice;
 
-  void _reload() {
-    ref.invalidate(invoiceProvider(invoice.id));
-    ref.read(invoiceListProvider.notifier).refresh();
-    ref.invalidate(activeAccountsProvider);
-  }
-
   Future<void> _issue() async {
-    final accounts = await ref.read(activeAccountsProvider.future);
-    if (!mounted) return;
-
-    final result = await showDialog<({String paid, String? accountId})>(
-      context: context,
-      builder: (_) => _PaymentDialog(
-        title: 'Issue invoice',
-        message:
-            'Stock is deducted and the customer is charged. Add a payment '
-            'now, or leave it at zero for a credit sale.',
-        maximum: invoice.total,
-        accounts: accounts,
-        confirmLabel: 'Issue',
-      ),
+    final payment = await askPayment(
+      context,
+      title: 'Issue invoice',
+      message:
+          'Stock is deducted and the customer is charged. Add a payment now, '
+          'or leave it at zero for a credit sale.',
+      maximum: invoice.total,
+      confirmLabel: 'Issue',
     );
-    if (result == null) return;
-
-    await _run(() async {
-      await ref
-          .read(salesRepositoryProvider)
-          .issue(
-            invoice.id,
-            requestId: const Uuid().v4(),
-            paid: result.paid,
-            accountId: result.accountId,
-          );
-      if (mounted) showSuccess(context, 'Invoice issued. Stock updated.');
-    });
+    if (payment == null) return;
+    await _post(
+      path: '/sales/invoices/${invoice.id}/issue',
+      body: {'paid': payment.amount, 'accountId': ?payment.accountId},
+      label: 'Issuing ${invoice.reference_}',
+      saved: 'Invoice issued. Stock updated.',
+    );
   }
 
   Future<void> _addReceipt() async {
-    final accounts = await ref.read(activeAccountsProvider.future);
-    if (!mounted) return;
-
-    final result = await showDialog<({String paid, String? accountId})>(
-      context: context,
-      builder: (_) => _PaymentDialog(
-        title: 'Record payment',
-        message:
-            'The payment is capped at the outstanding amount and increases '
-            'the selected account.',
-        maximum: invoice.outstanding,
-        accounts: accounts,
-        requireAccount: true,
-        confirmLabel: 'Record',
-      ),
+    final payment = await askPayment(
+      context,
+      title: 'Record payment',
+      message: 'Reduces what the customer owes and adds to the account.',
+      maximum: invoice.outstanding,
+      required: true,
+      confirmLabel: 'Record',
     );
-    if (result == null || result.accountId == null) return;
-
-    await _run(() async {
-      await ref.read(salesRepositoryProvider).addReceipt({
-        'requestId': const Uuid().v4(),
+    if (payment == null) return;
+    await _post(
+      path: '/sales/receipts',
+      body: {
         'invoiceId': invoice.id,
-        'date': BusinessDate.today(),
-        'amount': result.paid,
-        'accountId': result.accountId,
+        'date': payment.date,
+        'amount': payment.amount,
+        'accountId': payment.accountId,
         'notes': '',
-        'reference': '',
-      });
-      if (mounted) showSuccess(context, 'Payment recorded.');
-    });
+        'reference': payment.reference,
+      },
+      label:
+          'Payment of PKR ${payment.amount} from ${invoice.customerName} '
+          'for ${invoice.reference_}',
+      saved: 'Payment recorded.',
+    );
   }
 
   Future<void> _reverseReceipt(Receipt receipt) async {
-    final reason = await _askReason(
-      'Reverse ${receipt.reference_}?',
-      'The payment is undone and the account balance is restored.',
+    final reversal = await askReversal(
+      context,
+      title: 'Reverse ${receipt.reference_}?',
+      message: receipt.accountName == null
+          ? 'The customer owes this amount again. This payment was recorded '
+                'before accounts existed, so no account balance changes.'
+          : 'The customer owes this amount again and it is taken back out of '
+                '${receipt.accountName}.',
     );
-    if (reason == null) return;
-
-    await _run(() async {
-      await ref
-          .read(salesRepositoryProvider)
-          .reverseReceipt(
-            receipt.id,
-            requestId: const Uuid().v4(),
-            date: BusinessDate.today(),
-            notes: reason,
-          );
-      if (mounted) showSuccess(context, 'Payment reversed.');
-    });
+    if (reversal == null) return;
+    await _post(
+      path: '/sales/receipts/${receipt.id}/reverse',
+      body: {'date': reversal.date, 'notes': reversal.notes},
+      label: 'Reversal of ${receipt.reference_}',
+      saved: 'Payment reversed.',
+    );
   }
 
   Future<void> _cancel() async {
-    final reason = await _askReason(
-      invoice.isDraft ? 'Cancel draft?' : 'Cancel invoice?',
-      invoice.isDraft
+    final reversal = await askReversal(
+      context,
+      title: invoice.isDraft ? 'Cancel draft?' : 'Reverse invoice?',
+      message: invoice.isDraft
           ? 'The draft is cancelled. Nothing was posted, so no stock or '
                 'balances change.'
-          : 'A linked reversal invoice is created, stock is returned and the '
-                'customer charge is undone. The original stays on record.',
+          : 'A linked reversal is created, stock is returned and the customer '
+                'charge is undone. The original stays on record.',
     );
-    if (reason == null) return;
-
-    await _run(() async {
-      await ref
-          .read(salesRepositoryProvider)
-          .cancel(
-            invoice.id,
-            requestId: const Uuid().v4(),
-            date: BusinessDate.today(),
-            notes: reason,
-          );
-      if (mounted) {
-        showSuccess(
-          context,
-          invoice.isDraft ? 'Draft cancelled.' : 'Invoice reversed.',
-        );
-      }
-    });
+    if (reversal == null) return;
+    await _post(
+      path: '/sales/invoices/${invoice.id}/cancel',
+      body: {'date': reversal.date, 'notes': reversal.notes},
+      label:
+          '${invoice.isDraft ? 'Cancelling' : 'Reversal of'} '
+          '${invoice.reference_}',
+      saved: invoice.isDraft ? 'Draft cancelled.' : 'Invoice reversed.',
+    );
   }
 
-  Future<void> _run(Future<void> Function() action) async {
-    setState(() => _busy = true);
-    try {
-      await action();
-      _reload();
-    } on ApiException catch (failure) {
-      // PAYMENTS_EXIST, OVERPAYMENT, INSUFFICIENT_STOCK and friends all carry
-      // a message that is safe and useful to show as-is.
-      if (mounted) showApiError(context, failure);
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<String?> _askReason(String title, String message) {
-    final controller = TextEditingController();
-    return showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(title),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(message),
-            const SizedBox(height: 16),
-            TextField(
-              controller: controller,
-              autofocus: true,
-              decoration: const InputDecoration(
-                labelText: 'Reason *',
-                border: OutlineInputBorder(),
+  void _return() => Navigator.push<void>(
+    context,
+    MaterialPageRoute(
+      builder: (_) => ReturnScreen(
+        purchase: false,
+        path: '/sales/invoices/${invoice.id}',
+        reference: invoice.reference_,
+        lines: [
+          for (final line in invoice.lines)
+            if (line.cansPerBundle == null && line.returned < line.quantity)
+              ReturnableLine(
+                line.id,
+                line.productName,
+                line.quantity - line.returned,
+                line.rate,
               ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Back'),
-          ),
-          FilledButton(
-            onPressed: () {
-              final reason = controller.text.trim();
-              if (reason.isNotEmpty) Navigator.pop(dialogContext, reason);
-            },
-            child: const Text('Confirm'),
-          ),
         ],
       ),
+    ),
+  );
+
+  Future<void> _post({
+    required String path,
+    required Map<String, dynamic> body,
+    required String label,
+    required String saved,
+  }) async {
+    if (_busy || !mounted) return;
+    setState(() => _busy = true);
+    final outcome = await submitPosting(
+      context,
+      ref,
+      path: path,
+      body: body,
+      label: label,
     );
+    if (!mounted) return;
+    setState(() => _busy = false);
+    reportPosting(context, outcome, saved);
   }
 
   @override
@@ -232,6 +189,10 @@ class _DetailState extends ConsumerState<_Detail> {
     final theme = Theme.of(context);
     final canWrite = ref.watch(permissionsProvider).contains('sales.write');
     final activeReceipts = invoice.receipts.where((r) => !r.isReversed);
+    final settled =
+        activeReceipts.isNotEmpty ||
+        invoice.returns.any((row) => !row.reversed) ||
+        invoice.allocations.any((row) => row.isActive);
 
     return Scaffold(
       appBar: AppBar(title: Text(invoice.reference_)),
@@ -272,8 +233,16 @@ class _DetailState extends ConsumerState<_Detail> {
               padding: const EdgeInsets.only(bottom: 8),
               child: Row(
                 children: [
-                  Expanded(child: Text(line.productName)),
-                  Text('${line.quantity} × ${Money.formatPlain(line.rate)}'),
+                  Expanded(
+                    child: Text(
+                      line.returned == 0
+                          ? line.productName
+                          : '${line.productName}\n${line.returned} returned',
+                    ),
+                  ),
+                  Text(
+                    '${line.quantityLabel} × ${Money.formatPlain(line.rate)}',
+                  ),
                   const SizedBox(width: 12),
                   SizedBox(
                     width: 86,
@@ -293,7 +262,9 @@ class _DetailState extends ConsumerState<_Detail> {
           _Row('Charges', Money.format(invoice.charges)),
           _Row('Total', Money.format(invoice.total), emphasis: true),
           _Row('Received', Money.format(invoice.received)),
-          if (invoice.isPosted && !invoice.isReversed)
+          if (invoice.credited > Decimal.zero)
+            _Row('Credits and returns', Money.format(invoice.credited)),
+          if (invoice.isLive)
             _Row('Outstanding', Money.format(invoice.outstanding)),
           if (invoice.notes.isNotEmpty) _Row('Notes', invoice.notes),
 
@@ -307,7 +278,7 @@ class _DetailState extends ConsumerState<_Detail> {
                 title: Text(receipt.reference_),
                 subtitle: Text(
                   '${BusinessDate.display(receipt.date)}'
-                  '${receipt.accountName != null ? ' · ${receipt.accountName}' : ''}'
+                  ' · ${receipt.accountLabel}'
                   '${receipt.isReversed ? ' · Reversed' : ''}',
                 ),
                 trailing: Row(
@@ -337,6 +308,14 @@ class _DetailState extends ConsumerState<_Detail> {
                 ),
               ),
           ],
+
+          AllocationList(
+            rows: invoice.allocations,
+            ofSource: false,
+            canWrite: ref.watch(permissionsProvider).contains('erp.write'),
+          ),
+          ChildList(title: 'Returns', prefix: 'SRN', rows: invoice.returns),
+          if (invoice.isPosted) IssuedDetails(invoice.issuedAs),
 
           if (invoice.isReversal && invoice.reversesId != null)
             TextButton.icon(
@@ -373,26 +352,38 @@ class _DetailState extends ConsumerState<_Detail> {
                 ),
               ),
             ],
+            if (invoice.acceptsReturn) ...[
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                onPressed: _busy ? null : _return,
+                icon: const Icon(Icons.assignment_return_outlined),
+                label: const Text('Return goods'),
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                ),
+              ),
+            ],
             if (invoice.isReversible) ...[
               const SizedBox(height: 10),
               OutlinedButton.icon(
-                onPressed: _busy ? null : _cancel,
+                onPressed: _busy || settled ? null : _cancel,
                 icon: const Icon(Icons.undo),
                 label: Text(
                   invoice.isDraft
                       ? 'Cancel draft'
-                      : 'Cancel invoice and return stock',
+                      : 'Reverse invoice and return stock',
                 ),
                 style: OutlinedButton.styleFrom(
                   foregroundColor: theme.colorScheme.error,
                   padding: const EdgeInsets.symmetric(vertical: 14),
                 ),
               ),
-              if (activeReceipts.isNotEmpty && !invoice.isDraft)
+              if (settled)
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
                   child: Text(
-                    'Reverse the payments above before cancelling this invoice.',
+                    'Undo the payments, allocations and returns above before '
+                    'reversing this invoice.',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
@@ -403,112 +394,6 @@ class _DetailState extends ConsumerState<_Detail> {
           ],
         ],
       ),
-    );
-  }
-}
-
-/// Collects an amount and the account it moves through.
-class _PaymentDialog extends StatefulWidget {
-  const _PaymentDialog({
-    required this.title,
-    required this.message,
-    required this.maximum,
-    required this.accounts,
-    required this.confirmLabel,
-    this.requireAccount = false,
-  });
-
-  final String title;
-  final String message;
-  final Decimal maximum;
-  final List<PaymentAccount> accounts;
-  final String confirmLabel;
-  final bool requireAccount;
-
-  @override
-  State<_PaymentDialog> createState() => _PaymentDialogState();
-}
-
-class _PaymentDialogState extends State<_PaymentDialog> {
-  late final TextEditingController _amount = TextEditingController(
-    text: widget.requireAccount ? Money.toRequest(widget.maximum) : '0',
-  );
-  String? _accountId;
-
-  @override
-  void dispose() {
-    _amount.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final entered = Money.parse(_amount.text.isEmpty ? '0' : _amount.text);
-    final paying = entered > Decimal.zero;
-    // The server caps a receipt at the outstanding amount and returns
-    // 409 OVERPAYMENT; catch it here so the user is not round-tripped.
-    final tooMuch = entered > widget.maximum;
-
-    return AlertDialog(
-      title: Text(widget.title),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(widget.message),
-          const SizedBox(height: 16),
-          TextField(
-            controller: _amount,
-            autofocus: true,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            inputFormatters: [
-              FilteringTextInputFormatter.allow(
-                RegExp(r'^\d{0,12}(\.\d{0,2})?'),
-              ),
-            ],
-            decoration: InputDecoration(
-              labelText: 'Amount (PKR)',
-              border: const OutlineInputBorder(),
-              helperText: 'Maximum ${Money.formatPlain(widget.maximum)}',
-              errorText: tooMuch ? 'More than the outstanding amount.' : null,
-            ),
-            onChanged: (_) => setState(() {}),
-          ),
-          if (paying) ...[
-            const SizedBox(height: 12),
-            DropdownButtonFormField<String>(
-              initialValue: _accountId,
-              isExpanded: true,
-              decoration: const InputDecoration(
-                labelText: 'Account *',
-                border: OutlineInputBorder(),
-              ),
-              items: [
-                for (final account in widget.accounts)
-                  DropdownMenuItem(
-                    value: account.id,
-                    child: Text(account.name, overflow: TextOverflow.ellipsis),
-                  ),
-              ],
-              onChanged: (value) => setState(() => _accountId = value),
-            ),
-          ],
-        ],
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: tooMuch || (paying && _accountId == null)
-              ? null
-              : () => Navigator.pop(context, (
-                  paid: _amount.text.trim().isEmpty ? '0' : _amount.text.trim(),
-                  accountId: paying ? _accountId : null,
-                )),
-          child: Text(widget.confirmLabel),
-        ),
-      ],
     );
   }
 }

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../auth/auth_controller.dart';
 import '../../common/business_date.dart';
 import '../../common/widgets/app_shell.dart';
 import '../../common/widgets/async_view.dart';
@@ -17,8 +18,31 @@ class InventoryScreen extends ConsumerWidget {
     final listing = ref.watch(stockListProvider);
     final query = ref.watch(stockQueryProvider);
 
+    final canWrite = ref.watch(permissionsProvider).contains('stock.write');
+
     return AppShell(
       title: 'Inventory',
+      actions: [
+        PopupMenuButton<String>(
+          tooltip: 'Stock records',
+          onSelected: (route) => context.push(route),
+          itemBuilder: (_) => [
+            const PopupMenuItem(
+              value: '/transactions/ADJUSTMENT',
+              child: Text('Stock adjustments'),
+            ),
+            const PopupMenuItem(
+              value: '/transactions/DAMAGE',
+              child: Text('Damaged stock'),
+            ),
+            if (canWrite)
+              const PopupMenuItem(
+                value: '/inventory/opening',
+                child: Text('Record opening stock'),
+              ),
+          ],
+        ),
+      ],
       body: switch (listing) {
         AsyncError(:final error) => ErrorState(
           error: error,
@@ -133,25 +157,38 @@ class _MovementsSheet extends ConsumerWidget {
                 error: error,
                 onRetry: () => ref.invalidate(movementsProvider(level.id)),
               ),
-              AsyncData(:final value) when value.data.isEmpty =>
-                const EmptyState(
-                  title: 'No movements yet',
-                  message: 'Stock changes will appear here.',
-                ),
-              AsyncData(:final value) => ListView.builder(
-                itemCount: value.data.length,
-                itemBuilder: (context, index) {
-                  final movement = value.data[index];
+              AsyncData(:final value) => PagedListView<StockMovement>(
+                state: value,
+                emptyTitle: 'No movements yet',
+                emptyMessage: 'Stock changes will appear here.',
+                onRefresh: ref
+                    .read(movementsProvider(level.id).notifier)
+                    .refresh,
+                onLoadMore: ref
+                    .read(movementsProvider(level.id).notifier)
+                    .loadMore,
+                itemBuilder: (context, movement) {
                   final adds = movement.quantity > 0;
+                  final route = movement.sourceRoute;
                   return ListTile(
                     dense: true,
                     title: Text(_label(movement.kind)),
                     subtitle: Text(
-                      '${BusinessDate.display(movement.date)}'
-                      '${movement.notes.isNotEmpty ? ' · ${movement.notes}' : ''}',
+                      [
+                        BusinessDate.display(movement.date),
+                        if (movement.actorName != null) movement.actorName!,
+                        if (movement.notes.isNotEmpty) movement.notes,
+                      ].join(' · '),
                     ),
+                    onTap: route == null
+                        ? null
+                        : () {
+                            Navigator.pop(context);
+                            context.push(route);
+                          },
                     trailing: Text(
-                      '${adds ? '+' : ''}${movement.quantity}',
+                      '${adds ? '+' : ''}${movement.quantity}'
+                      '${movement.cansPerBundle == null ? '' : ' bundles of ${movement.cansPerBundle}'}',
                       style: TextStyle(
                         fontWeight: FontWeight.w700,
                         color: adds
@@ -178,6 +215,7 @@ class _MovementsSheet extends ConsumerWidget {
     'PRODUCTION' => 'Produced',
     'ADJUSTMENT' => 'Adjustment',
     'DAMAGE' => 'Damaged',
+    'PURCHASE_RETURN' => 'Returned to supplier',
     'REVERSAL' => 'Reversal',
     _ => kind,
   };

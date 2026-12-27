@@ -69,8 +69,8 @@ class Product extends MasterRecord {
     isActive: json['isActive'] as bool? ?? true,
     revision: json['revision'] as int? ?? 1,
     size: json['size'] as String? ?? '',
-    sellingPrice: Money.parse(json['sellingPrice'] as String?),
-    costPrice: Money.parseNullable(json['costPrice'] as String?),
+    sellingPrice: Money.parse(json['sellingPrice']),
+    costPrice: Money.parseNullable(json['costPrice']),
     lowStockThreshold: json['lowStockThreshold'] as int?,
   );
 }

@@ -15,7 +15,7 @@ const bodyless = new Set([
   'post /api/v1/erp/users/{id}/authenticator/reset',
 ]);
 // The liveness probe is unauthenticated and returns no business error envelope.
-const probes = new Set(['get /api/v1/health']);
+const probes = new Set(['get /api/v1/health', 'get /api/v1/health/ready']);
 
 async function document() {
   const old = process.env.DATABASE_URL;
@@ -58,6 +58,13 @@ test('API v1 contract: every operation is documented, authenticated and typed', 
       assert.deepEqual(operation.security, [{ bearer: [] }, { session: [] }],
         'protected routes must accept a cookie session or a bearer token: ' + key);
     }
+    const success = Object.entries(operation.responses).find(([status]) => status.startsWith('2'));
+    assert.ok(success, 'missing success response: ' + key);
+    if (success[0] !== '204') {
+      const describe = JSON.stringify(success[1].content?.['application/json']?.schema ?? {});
+      // A bare object or an untyped array tells a client generator nothing.
+      assert.ok(describe.includes('"properties"') && !/\{"type":"object"\}/.test(describe), 'response schema is not specific: ' + key);
+    }
     if (probes.has(key)) continue;
     for (const status of ['400', '401', '403', '409']) {
       const error = operation.responses[status];
@@ -73,4 +80,13 @@ test('API v1 contract: the committed openapi-v1.json matches the running impleme
   const committed = JSON.parse(readFileSync(new URL('../../../openapi-v1.json', import.meta.url), 'utf8'));
   assert.deepEqual(committed, JSON.parse(JSON.stringify(doc)),
     'openapi-v1.json is stale. Run "npm run openapi:export" and commit the result.');
+});
+
+test('every part of a release carries the same version', () => {
+  const root = new URL('../../../', import.meta.url), text = name => readFileSync(new URL(name, root), 'utf8');
+  const version = (text('VERSION')).trim(), lock = JSON.parse(text('package-lock.json'));
+  for (const name of ['package.json', 'apps/api/package.json', 'apps/web/package.json']) assert.equal(JSON.parse(text(name)).version, version, name);
+  for (const name of ['', 'apps/api', 'apps/web']) assert.equal(lock.packages[name].version, version, 'package-lock ' + name);
+  // The phone adds a build number, which must rise with every APK handed out.
+  assert.match(text('apps/mobile/pubspec.yaml'), new RegExp('^version: ' + version.replaceAll('.', '\\.') + '\\+[1-9]\\d*\\r?$', 'm'));
 });

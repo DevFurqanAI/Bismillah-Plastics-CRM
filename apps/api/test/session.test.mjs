@@ -1,19 +1,37 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { LoginLimiter, newToken, tokenHash, readSessionCookie, requireTrustedWrite, writeSessionCookie } from '../dist/auth/session.js';
+import { withHashSlot } from '../dist/auth/password.js';
+import { AttemptWindow, signInLimits, newToken, tokenHash, readSessionCookie, requireTrustedWrite, writeSessionCookie } from '../dist/auth/session.js';
 test('session tokens are random, hashed and duplicate cookies rejected', () => {
   const a = newToken(), b = newToken();
   assert.match(a,/^[A-Za-z0-9_-]{43}$/); assert.notEqual(a,b); assert.match(tokenHash(a),/^[a-f0-9]{64}$/);
   assert.equal(readSessionCookie({headers:{cookie:'bp_dev_session='+a}}),a);
   assert.equal(readSessionCookie({headers:{cookie:'bp_dev_session='+a+'; bp_dev_session='+b}}),undefined);
 });
-test('login throttling bounds attempts and concurrent work', () => {
-  const limiter = new LoginLimiter(), now = 100000;
-  const a = limiter.enter('a',now), b = limiter.enter('b',now);
-  assert.throws(()=>limiter.enter('c',now), e=>e.getStatus()===429); a(); b();
-  for(let i=0;i<4;i++) limiter.enter('a',now)();
-  assert.throws(()=>limiter.enter('a',now), e=>e.getStatus()===429);
-  limiter.enter('a',now+60000)();
+test('login throttling limits a pair, an account and an address, with no global lockout', () => {
+  const now = 100000, denied = e => e.getStatus() === 429 && e.code === 'RATE_LIMITED';
+  const window = new AttemptWindow(), tryIn = (email, address, at = now) => window.hit(signInLimits(email, address), at);
+  for (let i = 0; i < 5; i++) tryIn('a', '1');
+  assert.throws(() => tryIn('a', '1'), denied, 'sixth try from one address');
+  tryIn('a', '2');
+  for (let i = 0; i < 4; i++) tryIn('a', '2');
+  assert.throws(() => tryIn('a', '3'), denied, 'eleventh try on one account from anywhere');
+  for (let i = 0; i < 25; i++) tryIn('stranger' + i, '1');
+  assert.throws(() => tryIn('b', '1'), denied, 'thirty-first try from one address');
+  // The old global quota of 20 would have refused this unrelated person.
+  tryIn('b', '9');
+  tryIn('a', '1', now + 60000);
+});
+test('password hashing runs at most two at once, queues a burst and refuses a flood', async () => {
+  let active = 0, peak = 0; const release = [];
+  const job = () => withHashSlot(async () => { peak = Math.max(peak, ++active); await new Promise(r => release.push(r)); active--; });
+  const jobs = Array.from({length: 22}, job);
+  await assert.rejects(job(), e => e.getStatus() === 429);
+  for (let done = 0; done < 22;) { await new Promise(r => setImmediate(r)); while (release.length) { release.shift()(); done++; } }
+  await Promise.all(jobs);
+  assert.equal(peak, 2);
+  await assert.rejects(withHashSlot(async () => { throw new Error('boom'); }), /boom/);
+  assert.equal(await withHashSlot(async () => 'free'), 'free', 'a failure gives its slot back');
 });
 test('auth writes require exact trusted origin and custom header', () => {
   assert.doesNotThrow(()=>requireTrustedWrite({headers:{origin:'http://127.0.0.1:5173','x-bp-request':'1'}}));

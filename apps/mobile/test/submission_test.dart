@@ -1,0 +1,365 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:mobile/src/api/submission.dart';
+import 'package:mobile/src/auth/auth_controller.dart';
+import 'package:mobile/src/common/widgets/app_shell.dart';
+import 'package:mobile/src/masters/master_models.dart';
+import 'package:mobile/src/masters/master_repository.dart';
+import 'package:mobile/src/registers/register_models.dart';
+import 'package:mobile/src/registers/screens/register_form_screen.dart';
+import 'package:mobile/src/router.dart';
+
+import 'support/fake_server.dart';
+
+const ownerId = '826d2283-c56e-4343-827f-b9c91e829169';
+const otherId = '99999999-9999-4999-8999-999999999999';
+
+/// One phone: storage that outlives the app, and a server to talk to.
+class Phone {
+  Phone(this.onPost) {
+    server = FakeServer((request) async {
+      if (offline) return const Lost();
+      switch (request.path) {
+        case '/auth/me':
+          return Reply(200, identity(id: user, mustChangePassword: mustChange));
+        case '/access/me':
+          return const Reply(200, allPermissions);
+        case '/auth/logout':
+          return const Reply(204);
+        case '/auth/login':
+          return const Reply(200, {
+            'kind': 'verify',
+            'challenge': 'c',
+            'expiresAt': '2099-01-01T00:00:00.000Z',
+          });
+        case '/auth/mfa/verify':
+          return Reply(200, {...identity(id: user), 'token': 'token-$user'});
+      }
+      return onPost(request);
+    });
+  }
+
+  Reply Function(Seen request) onPost;
+  late final FakeServer server;
+  final sessions = MemorySessionStore(signedIn());
+  final journal = MemorySubmissionStore();
+  String user = ownerId;
+  bool offline = false;
+  bool mustChange = false;
+  late ProviderContainer app;
+
+  /// Starts the app from what is in storage, as after being killed.
+  Future<void> launch() async {
+    app = ProviderContainer(
+      retry: (_, _) => null,
+      overrides: [
+        transportProvider.overrideWithValue(server),
+        sessionStoreProvider.overrideWithValue(sessions),
+        submissionStoreProvider.overrideWithValue(journal),
+      ],
+    );
+    addTearDown(app.dispose);
+    app.listen(authControllerProvider, (_, _) {});
+    app.listen(submissionsProvider, (_, _) {});
+    await pumpEventQueue();
+  }
+
+  Future<void> signIn(String as) async {
+    user = as;
+    final auth = app.read(authControllerProvider.notifier);
+    await auth.submitPassword(email: 'a@example.invalid', password: 'x');
+    await auth.submitMfaCode('123456');
+    await pumpEventQueue();
+  }
+
+  AuthState get auth => app.read(authControllerProvider);
+  List<PendingSubmission> get waiting => app.read(submissionsProvider);
+  SubmissionController get submissions =>
+      app.read(submissionsProvider.notifier);
+
+  Future<SubmissionOutcome> pay() => submissions.send(
+    path: '/sales/receipts',
+    body: const {'invoiceId': 'i', 'amount': '20'},
+    label: 'Payment',
+  );
+
+  List<Map<String, dynamic>?> get sent =>
+      server.posts('/sales/receipts').map((r) => r.body).toList();
+}
+
+const saved = Reply(201, {
+  'data': {'id': 'r1'},
+});
+
+void main() {
+  group('A posting with no known result', () {
+    test('survives the app being killed and is finished once', () async {
+      var reply = const Lost() as Reply;
+      final phone = Phone((_) => reply);
+      await phone.launch();
+      expect(await phone.pay(), isA<SubmissionUnresolved>());
+
+      phone.app.dispose();
+      await phone.launch();
+      expect(phone.waiting.single.label, 'Payment');
+
+      reply = saved;
+      expect(
+        await phone.submissions.retry(phone.waiting.single),
+        isA<SubmissionSaved>(),
+      );
+      expect(phone.sent, hasLength(2));
+      expect(phone.sent[1], phone.sent[0]);
+      expect(phone.waiting, isEmpty);
+      expect(phone.journal.saved, isEmpty);
+    });
+
+    test('is written down before it is sent', () async {
+      late final Phone phone;
+      var onDisk = 0;
+      phone = Phone((_) {
+        onDisk = phone.journal.saved.length;
+        return saved;
+      });
+      await phone.launch();
+      await phone.pay();
+      expect(onDisk, 1);
+      expect(phone.journal.saved, isEmpty);
+    });
+
+    test('is kept through a session expiring, for the same person', () async {
+      var reply = Reply.error(401, 'UNAUTHORIZED');
+      final phone = Phone((_) => reply);
+      await phone.launch();
+      expect(await phone.pay(), isA<SubmissionUnresolved>());
+      await pumpEventQueue();
+      expect(phone.auth, isA<AuthSignedOut>());
+      expect(phone.waiting, isEmpty);
+
+      await phone.signIn(otherId);
+      expect(phone.waiting, isEmpty, reason: 'belongs to someone else');
+
+      await phone.app.read(authControllerProvider.notifier).signOut();
+      await phone.signIn(ownerId);
+      reply = saved;
+      expect(
+        await phone.submissions.retry(phone.waiting.single),
+        isA<SubmissionSaved>(),
+      );
+      expect(phone.sent[1], phone.sent[0]);
+    });
+
+    test('is discarded only when the server has no record of it', () async {
+      var committed = true;
+      final phone = Phone((request) {
+        if (!request.path.startsWith('/erp/requests/')) return const Lost();
+        return Reply(200, {
+          'data': {
+            'requestId': request.path.split('/').last,
+            'committed': committed,
+          },
+        });
+      });
+      await phone.launch();
+      await phone.pay();
+      expect(await phone.submissions.discard(phone.waiting.single), isFalse);
+      expect(phone.waiting, isEmpty);
+
+      await phone.pay();
+      committed = false;
+      expect(await phone.submissions.discard(phone.waiting.single), isTrue);
+
+      await phone.pay();
+      phone.offline = true;
+      await expectLater(
+        phone.submissions.discard(phone.waiting.single),
+        throwsA(anything),
+      );
+      expect(phone.waiting, hasLength(1));
+    });
+  });
+
+  group('What a failure proves', () {
+    Future<(SubmissionOutcome, SubmissionOutcome)> twice(Reply second) async {
+      final phone = Phone((_) => second);
+      await phone.launch();
+      final first = await phone.pay();
+      phone.onPost = (_) => const Lost();
+      final lost = await phone.pay() as SubmissionUnresolved;
+      phone.onPost = (_) => second;
+      return (first, await phone.submissions.retry(lost.pending));
+    }
+
+    for (final (name, reply) in [
+      ('a rejected form', Reply.error(400, 'VALIDATION_ERROR')),
+      ('a business rule', Reply.error(409, 'INSUFFICIENT_STOCK')),
+      ('a missing record', Reply.error(404, 'NOT_FOUND')),
+    ]) {
+      test('$name: not saved, first time or later', () async {
+        final (first, later) = await twice(reply);
+        expect(first, isA<SubmissionRejected>());
+        expect(later, isA<SubmissionRejected>());
+      });
+    }
+
+    for (final (name, reply) in [
+      ('a server fault', Reply.error(500, 'INTERNAL_ERROR')),
+      ('a database restart', Reply.error(503, 'DATABASE_UNAVAILABLE')),
+      ('a request timeout', Reply.error(408, 'REQUEST_TIMEOUT')),
+      ('a rate limit', Reply.error(429, 'RATE_LIMITED')),
+      ('a transaction conflict', Reply.error(409, 'TRANSACTION_CONFLICT')),
+      ('a proxy page', const Reply(404, 'not json from us')),
+      ('an unreadable success', const Reply(201, {'ok': true})),
+    ]) {
+      test('$name: unknown, so it is kept', () async {
+        final (first, later) = await twice(reply);
+        expect(first, isA<SubmissionUnresolved>());
+        expect(later, isA<SubmissionUnresolved>());
+      });
+    }
+
+    test('lost access: final at first, unknown after a lost attempt', () async {
+      final (first, later) = await twice(Reply.error(403, 'FORBIDDEN'));
+      expect(first, isA<SubmissionRejected>());
+      expect(later, isA<SubmissionUnresolved>());
+    });
+  });
+
+  group('The session', () {
+    test('MOB-04: being offline at launch does not sign anyone out', () async {
+      final phone = Phone((_) => saved)..offline = true;
+      await phone.launch();
+      expect(phone.auth, isA<AuthUnconfirmed>());
+      expect(phone.sessions.session, isNotNull);
+      phone.offline = false;
+      await phone.app.read(authControllerProvider.notifier).restore();
+      expect(phone.auth, isA<AuthSignedIn>());
+    });
+
+    test('MOB-04: one person never sees another person’s rows', () async {
+      final phone = Phone((request) => const Reply(200, null));
+      phone.onPost = (request) => Reply(
+        200,
+        pageOf([
+          {
+            'id': phone.user,
+            'name': 'Loaded for ${phone.user}',
+            'notes': '',
+            'isActive': true,
+            'revision': 1,
+          },
+        ]),
+      );
+      await phone.launch();
+      final list = masterListProvider(MasterKind.customers);
+      phone.app.listen(list, (_, _) {});
+      expect((await phone.app.read(list.future)).items.single.id, ownerId);
+      await phone.app.read(authControllerProvider.notifier).signOut();
+      await phone.signIn(otherId);
+      expect((await phone.app.read(list.future)).items.single.id, otherId);
+    });
+
+    test('an administrator’s password lets them do one thing only', () async {
+      final phone = Phone((_) => saved)..mustChange = true;
+      await phone.launch();
+      final auth = phone.auth as AuthSignedIn;
+      expect(auth.identity.mustChangePassword, isTrue);
+      expect(auth.permissions, isEmpty);
+      // The server refuses this until the password is changed.
+      expect(phone.server.seen.any((r) => r.path == '/access/me'), isFalse);
+    });
+
+    test('losing access takes effect without restarting the app', () async {
+      final phone = Phone((_) => Reply.error(403, 'ACCESS_CHANGED'));
+      await phone.launch();
+      phone.mustChange = true;
+      await phone.pay();
+      await pumpEventQueue();
+      expect((phone.auth as AuthSignedIn).identity.mustChangePassword, isTrue);
+    });
+  });
+
+  testWidgets('NEW-03: editing an employee keeps their joining date', (
+    tester,
+  ) async {
+    final phone = Phone(
+      (_) => const Reply(200, {
+        'data': {'id': 'e', 'name': 'Bilal'},
+      }),
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        retry: (_, _) => null,
+        overrides: [
+          transportProvider.overrideWithValue(phone.server),
+          sessionStoreProvider.overrideWithValue(phone.sessions),
+          submissionStoreProvider.overrideWithValue(phone.journal),
+        ],
+        child: const MaterialApp(
+          home: RegisterFormScreen(
+            kind: RegisterKind.employees,
+            existing: Employee(
+              id: 'e',
+              name: 'Bilal',
+              isActive: true,
+              revision: 1,
+              phone: '',
+              address: '',
+              joiningDate: '2021-03-04',
+              designation: '',
+              employmentType: '',
+              notes: '',
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Save changes'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('Save changes'));
+    await tester.pumpAndSettle();
+    final patch = phone.server.seen.firstWhere((r) => r.method == 'PATCH');
+    expect(patch.body!['joiningDate'], '2021-03-04');
+  });
+
+  test('NEW-04: everything the app links to is a real screen', () {
+    final container = ProviderContainer(
+      overrides: [
+        sessionStoreProvider.overrideWithValue(MemorySessionStore()),
+        submissionStoreProvider.overrideWithValue(MemorySubmissionStore()),
+      ],
+    );
+    addTearDown(container.dispose);
+    final router = container.read(routerProvider);
+    for (final path in [
+      for (final group in navGroups)
+        for (final item in group.items) item.route,
+      '/registers/accounts',
+      '/registers/expense-categories',
+      '/unconfirmed',
+      '/receipts',
+      '/receipts/1',
+      '/customer-prices/1',
+      '/inventory/opening',
+      '/ledgers/accounts/1',
+      '/transactions/detail/1',
+      '/invoices/1',
+    ]) {
+      final RouteMatchList match = router.configuration.findMatch(
+        Uri.parse(path),
+      );
+      expect(match.isError, isFalse, reason: path);
+    }
+    // Where the dashboard's Cash and Bank tiles used to point.
+    expect(
+      router.configuration.findMatch(Uri.parse('/ledgers/accounts')).isError,
+      isTrue,
+    );
+  });
+}

@@ -43,3 +43,8 @@ Thumbs.db
 # Documentation
 *.md
 !README.md
+!CHANGELOG.md
+!docs/remediation.md
+!docs/api-changelog.md
+!docs/operations.md
+!docs/release-notes-1.2.0.md

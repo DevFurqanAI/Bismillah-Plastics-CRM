@@ -18,10 +18,22 @@ class InvoiceListScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final listing = ref.watch(invoiceListProvider);
+    final query = ref.watch(invoiceQueryProvider);
+    final filter = ref.watch(invoiceFilterProvider);
     final canWrite = ref.watch(permissionsProvider).contains('sales.write');
 
     return AppShell(
       title: 'Sales invoices',
+      actions: [
+        TextButton(
+          onPressed: () => context.push('/receipts'),
+          child: const Text('Receipts'),
+        ),
+        TextButton(
+          onPressed: () => context.push('/transactions/SALE_RETURN'),
+          child: const Text('Returns'),
+        ),
+      ],
       floatingActionButton: canWrite
           ? FloatingActionButton.extended(
               onPressed: () => context.push('/invoices/new'),
@@ -36,6 +48,37 @@ class InvoiceListScreen extends ConsumerWidget {
         ),
         AsyncData(:final value) => PagedListView<Invoice>(
           state: value,
+          filtered: query.search.isNotEmpty || filter != InvoiceFilter.all,
+          header: Column(
+            children: [
+              ListFilterBar(
+                query: query,
+                searchHint: 'Search customer, notes or number…',
+                showStatusFilter: false,
+                onChanged: ref.read(invoiceQueryProvider.notifier).update,
+              ),
+              SizedBox(
+                height: 48,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  children: [
+                    for (final option in InvoiceFilter.values)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ChoiceChip(
+                          label: Text(option.label),
+                          selected: option == filter,
+                          onSelected: (_) => ref
+                              .read(invoiceFilterProvider.notifier)
+                              .select(option),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
           emptyTitle: 'No invoices yet',
           emptyMessage: 'Create the first one with the button below.',
           onRefresh: () => ref.read(invoiceListProvider.notifier).refresh(),

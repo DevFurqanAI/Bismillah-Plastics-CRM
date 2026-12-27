@@ -20,7 +20,7 @@ class DashboardRepository {
 }
 
 final dashboardRepositoryProvider = Provider<DashboardRepository>(
-  (ref) => DashboardRepository(ref.watch(apiClientProvider)),
+  (ref) => DashboardRepository(ref.watch(accountClientProvider).client),
 );
 
 /// The range the dashboard is showing. Presets are resolved client-side
@@ -47,7 +47,7 @@ class DashboardController extends AsyncNotifier<DashboardSummary> {
   Future<DashboardSummary> build() {
     final preset = ref.watch(dashboardPresetProvider);
     return ref
-        .read(dashboardRepositoryProvider)
+        .watch(dashboardRepositoryProvider)
         .summary(BusinessDate.rangeFor(preset));
   }
 

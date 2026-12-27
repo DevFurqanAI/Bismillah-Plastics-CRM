@@ -2,20 +2,28 @@ import 'package:decimal/decimal.dart';
 
 import '../common/business_date.dart';
 import '../common/money.dart';
+import '../transactions/settlement.dart';
 
 class InvoiceLine {
   const InvoiceLine({
+    required this.id,
+    required this.returned,
     required this.productId,
     required this.productName,
     required this.quantity,
     required this.rate,
     required this.total,
     required this.unitCost,
+    this.cansPerBundle,
   });
 
+  final String id;
   final String productId;
   final String productName;
   final int quantity;
+
+  /// How many have come back in returns that still stand.
+  final int returned;
   final Decimal rate;
   final Decimal total;
 
@@ -23,13 +31,24 @@ class InvoiceLine {
   /// product had no cost recorded, which is why profit may be unavailable.
   final Decimal? unitCost;
 
+  /// Set only on lines from before sales moved to single units, where
+  /// [quantity] counts bundles of this many.
+  final int? cansPerBundle;
+
+  String get quantityLabel => cansPerBundle == null
+      ? '$quantity'
+      : '$quantity bundles of $cansPerBundle';
+
   factory InvoiceLine.fromJson(Map<String, dynamic> json) => InvoiceLine(
+    id: json['id'] as String? ?? '',
+    returned: json['returned'] as int? ?? 0,
     productId: json['productId'] as String? ?? '',
     productName: json['productName'] as String? ?? '',
-    quantity: json['quantity'] as int? ?? 0,
-    rate: Money.parse(json['rate'] as String?),
-    total: Money.parse(json['total'] as String?),
-    unitCost: Money.parseNullable(json['unitCost'] as String?),
+    quantity: wholeNumber(json['quantity']),
+    rate: Money.parse(json['rate']),
+    total: Money.parse(json['total']),
+    unitCost: Money.parseNullable(json['unitCost']),
+    cansPerBundle: json['cansPerBundle'] as int?,
   );
 }
 
@@ -69,6 +88,10 @@ class Receipt {
   bool get isReversed => reversedOn != null;
   String get reference_ => 'REC-$number';
 
+  /// Receipts from before payment accounts existed name only a method.
+  String get accountLabel =>
+      accountName ?? '${method == 'BANK' ? 'Bank' : 'Cash'} (no account)';
+
   factory Receipt.fromJson(Map<String, dynamic> json) {
     final invoice = (json['invoice'] as Map?)?.cast<String, dynamic>();
     return Receipt(
@@ -76,7 +99,7 @@ class Receipt {
       number: json['number'] as int? ?? 0,
       invoiceId: json['invoiceId'] as String? ?? '',
       date: BusinessDate.parse(json['date'] as String?),
-      amount: Money.parse(json['amount'] as String?),
+      amount: Money.parse(json['amount']),
       method: json['method'] as String? ?? '',
       accountName:
           (json['account'] as Map?)?.cast<String, dynamic>()['name'] as String?,
@@ -104,12 +127,18 @@ class Invoice {
     required this.charges,
     required this.total,
     required this.received,
+    required this.credited,
     required this.notes,
     required this.lines,
     required this.receipts,
     required this.reversesId,
     required this.reversalId,
     required this.reversalNumber,
+    this.acceptsReturn = false,
+    this.fullyReturned = false,
+    this.returns = const [],
+    this.allocations = const [],
+    this.issuedAs,
   });
 
   final String id;
@@ -125,6 +154,9 @@ class Invoice {
   final Decimal charges;
   final Decimal total;
   final Decimal received;
+
+  /// Settled by payments on account, credits and returns, not by a receipt.
+  final Decimal credited;
   final String notes;
   final List<InvoiceLine> lines;
   final List<Receipt> receipts;
@@ -136,6 +168,12 @@ class Invoice {
   final String? reversalId;
   final int? reversalNumber;
 
+  final bool acceptsReturn;
+  final bool fullyReturned;
+  final List<ChildRecord> returns;
+  final List<Allocation> allocations;
+  final IssuedAs? issuedAs;
+
   bool get isDraft => state == 'DRAFT';
   bool get isPosted => state == 'POSTED';
 
@@ -145,24 +183,32 @@ class Invoice {
   bool get isReversal => reversesId != null;
   bool get isReversed => reversalId != null;
 
-  Decimal get outstanding => total - received;
+  /// Issued and still standing: the only invoices that can be owed on.
+  bool get isLive => isPosted && !isReversed && !isReversal;
+
+  /// What can still be collected. A reversal and the invoice it reverses are
+  /// settled by each other, so neither has anything left to pay.
+  Decimal get outstanding =>
+      isLive ? total - received - credited : Decimal.zero;
 
   /// Can still accept a payment.
-  bool get acceptsPayment =>
-      isPosted && !isReversed && !isReversal && outstanding > Decimal.zero;
+  bool get acceptsPayment => outstanding > Decimal.zero;
 
-  /// Can still be cancelled or reversed.
+  /// Can still be cancelled or reversed, once any payments are reversed.
   bool get isReversible => !isCancelledDraft && !isReversed && !isReversal;
 
   String get reference_ => 'INV-$number';
 
   String get statusLabel {
     if (isReversal) return 'Reversal';
-    if (isReversed) return 'Cancelled';
+    if (isReversed) return 'Reversed';
     if (isDraft) return 'Draft';
     if (isCancelledDraft) return 'Cancelled';
-    if (received == total) return 'Paid';
-    return received > Decimal.zero ? 'Partially paid' : 'Issued';
+    if (fullyReturned) return 'Returned';
+    if (outstanding <= Decimal.zero) {
+      return credited > Decimal.zero ? 'Settled' : 'Paid';
+    }
+    return outstanding < total ? 'Partially paid' : 'Unpaid';
   }
 
   factory Invoice.fromJson(Map<String, dynamic> json) {
@@ -174,11 +220,14 @@ class Invoice {
       customerName: json['customerName'] as String? ?? '',
       date: BusinessDate.parse(json['date'] as String?),
       state: json['state'] as String? ?? 'POSTED',
-      subtotal: Money.parse(json['subtotal'] as String?),
-      discount: Money.parse(json['discount'] as String?),
-      charges: Money.parse(json['charges'] as String?),
-      total: Money.parse(json['total'] as String?),
-      received: Money.parse(json['received'] as String?),
+      // Invoices from before discounts existed carry no subtotal.
+      subtotal: Money.parse(json['subtotal'] ?? json['total']),
+      discount: Money.parse(json['discount']),
+      charges: Money.parse(json['charges']),
+      total: Money.parse(json['total']),
+      received: Money.parse(json['received']),
+      // Absent only from a server older than allocations, which has none.
+      credited: Money.parseNullable(json['credited']) ?? Decimal.zero,
       notes: json['notes'] as String? ?? '',
       lines: ((json['lines'] as List?) ?? const [])
           .whereType<Map>()
@@ -191,6 +240,11 @@ class Invoice {
       reversesId: json['reversesId'] as String?,
       reversalId: reversal?['id'] as String?,
       reversalNumber: reversal?['number'] as int?,
+      acceptsReturn: json['acceptsReturn'] as bool? ?? false,
+      fullyReturned: json['returnStatus'] == 'FULL',
+      returns: parseList(json['returns'], ChildRecord.fromJson),
+      allocations: parseList(json['allocations'], Allocation.fromJson),
+      issuedAs: IssuedAs.maybe(json['issuedAs']),
     );
   }
 }
@@ -219,14 +273,22 @@ class LedgerEntry {
   /// Running balance after this entry.
   final Decimal balance;
 
+  /// The document behind this entry. An account's own opening has none.
+  String? get sourceRoute => switch (kind) {
+    'OPENING' => null,
+    'INVOICE' => '/invoices/$id',
+    'CUSTOMER_RECEIPT' || 'RECEIPT_REVERSAL' => '/receipts/$id',
+    _ => '/transactions/detail/$id',
+  };
+
   factory LedgerEntry.fromJson(Map<String, dynamic> json) => LedgerEntry(
     id: json['id'] as String? ?? '',
     date: BusinessDate.parse(json['date'] as String?),
     kind: json['kind'] as String? ?? '',
     reference: json['reference'] as String? ?? '',
     notes: json['notes'] as String? ?? '',
-    amount: Money.parse(json['amount'] as String?),
-    balance: Money.parse(json['balance'] as String?),
+    amount: Money.parse(json['amount']),
+    balance: Money.parse(json['balance']),
   );
 }
 
@@ -254,8 +316,8 @@ class Ledger {
     final meta = (json['meta'] as Map?)?.cast<String, dynamic>() ?? const {};
     return Ledger(
       name: json['name'] as String? ?? '',
-      opening: Money.parse(json['opening'] as String?),
-      balance: Money.parse(json['balance'] as String?),
+      opening: Money.parse(json['opening']),
+      balance: Money.parse(json['balance']),
       entries: ((json['data'] as List?) ?? const [])
           .whereType<Map>()
           .map((row) => LedgerEntry.fromJson(row.cast<String, dynamic>()))
@@ -304,6 +366,10 @@ class StockMovement {
     required this.kind,
     required this.quantity,
     required this.notes,
+    this.cansPerBundle,
+    this.invoiceId,
+    this.transactionId,
+    this.actorName,
   });
 
   final String id;
@@ -317,11 +383,55 @@ class StockMovement {
   final int quantity;
   final String notes;
 
+  /// Set when [quantity] counts bundles, on movements from before the change.
+  final int? cansPerBundle;
+
+  /// The document that moved the stock, when there is one.
+  final String? invoiceId;
+  final String? transactionId;
+  final String? actorName;
+
+  String? get sourceRoute => invoiceId != null
+      ? '/invoices/$invoiceId'
+      : transactionId != null
+      ? '/transactions/detail/$transactionId'
+      : null;
+
   factory StockMovement.fromJson(Map<String, dynamic> json) => StockMovement(
     id: json['id'] as String? ?? '',
     date: BusinessDate.parse(json['date'] as String?),
     kind: json['kind'] as String? ?? '',
-    quantity: json['quantity'] as int? ?? 0,
+    quantity: wholeNumber(json['quantity']),
     notes: json['notes'] as String? ?? '',
+    cansPerBundle: json['cansPerBundle'] as int?,
+    invoiceId: json['invoiceId'] as String?,
+    transactionId: json['transactionId'] as String?,
+    actorName: json['actorName'] as String?,
+  );
+}
+
+/// A rate agreed with one customer for one product.
+class CustomerPrice {
+  const CustomerPrice({
+    required this.productId,
+    required this.productName,
+    required this.rate,
+    required this.revision,
+  });
+
+  final String productId;
+  final String productName;
+  final Decimal rate;
+
+  /// Sent back when changing it, so two people cannot overwrite each other.
+  final int revision;
+
+  factory CustomerPrice.fromJson(Map<String, dynamic> json) => CustomerPrice(
+    productId: json['productId'] as String,
+    productName:
+        (json['product'] as Map?)?.cast<String, dynamic>()['name'] as String? ??
+        '',
+    rate: Money.parse(json['rate']),
+    revision: wholeNumber(json['revision']),
   );
 }

@@ -18,8 +18,12 @@ class FinancialSummary {
     required this.cogs,
     required this.gross,
     required this.net,
+    required this.inventoryLoss,
+    required this.inventoryLossKnown,
+    required this.uncostedLosses,
   });
 
+  /// After returns and discounts.
   final Decimal sales;
   final Decimal returns;
   final Decimal discounts;
@@ -29,23 +33,33 @@ class FinancialSummary {
   final Decimal? gross;
   final Decimal? net;
 
+  /// Damaged stock at its cost when recorded. Not part of [cogs] or
+  /// [expenses]. Null when any of it has no recorded cost.
+  final Decimal? inventoryLoss;
+  final Decimal inventoryLossKnown;
+  final int uncostedLosses;
+
   /// True when cost data is missing, so profit cannot be stated honestly.
   bool get profitUnavailable => net == null;
 
   factory FinancialSummary.fromJson(Map<String, dynamic> json) =>
       FinancialSummary(
-        sales: Money.parse(json['sales'] as String?),
-        returns: Money.parse(json['returns'] as String?),
-        discounts: Money.parse(json['discounts'] as String?),
-        purchases: Money.parse(json['purchases'] as String?),
-        expenses: Money.parse(json['expenses'] as String?),
-        cogs: Money.parseNullable(json['cogs'] as String?),
-        gross: Money.parseNullable(json['gross'] as String?),
-        net: Money.parseNullable(json['net'] as String?),
+        sales: Money.parse(json['sales']),
+        returns: Money.parse(json['returns']),
+        discounts: Money.parse(json['discounts']),
+        purchases: Money.parse(json['purchases']),
+        expenses: Money.parse(json['expenses']),
+        cogs: Money.parseNullable(json['cogs']),
+        gross: Money.parseNullable(json['gross']),
+        net: Money.parseNullable(json['net']),
+        inventoryLoss: Money.parseNullable(json['inventoryLoss']),
+        inventoryLossKnown:
+            Money.parseNullable(json['inventoryLossKnown']) ?? Decimal.zero,
+        uncostedLosses: json['uncostedLosses'] as int? ?? 0,
       );
 }
 
-/// Balances as they stand now. Not affected by the selected date range.
+/// Balances at the close of [DashboardSummary.asOf], the end of the range.
 class PositionSummary {
   const PositionSummary({
     required this.receivable,
@@ -73,14 +87,14 @@ class PositionSummary {
 
   factory PositionSummary.fromJson(Map<String, dynamic> json) =>
       PositionSummary(
-        receivable: Money.parse(json['receivable'] as String?),
-        payable: Money.parse(json['payable'] as String?),
-        customerCredits: Money.parse(json['customerCredits'] as String?),
-        supplierAdvances: Money.parse(json['supplierAdvances'] as String?),
-        cash: Money.parse(json['cash'] as String?),
-        bank: Money.parse(json['bank'] as String?),
-        invoiceCount: json['invoiceCount'] as int? ?? 0,
-        billCount: json['billCount'] as int? ?? 0,
+        receivable: Money.parse(json['receivable']),
+        payable: Money.parse(json['payable']),
+        customerCredits: Money.parse(json['customerCredits']),
+        supplierAdvances: Money.parse(json['supplierAdvances']),
+        cash: Money.parse(json['cash']),
+        bank: Money.parse(json['bank']),
+        invoiceCount: wholeNumber(json['invoiceCount']),
+        billCount: wholeNumber(json['billCount']),
       );
 }
 
@@ -104,7 +118,7 @@ class StockSummary {
     quantity: int.tryParse('${json['quantity'] ?? 0}') ?? 0,
     tracked: json['tracked'] as int? ?? 0,
     low: json['low'] as int? ?? 0,
-    valuation: Money.parseNullable(json['valuation'] as String?),
+    valuation: Money.parseNullable(json['valuation']),
   );
 }
 
@@ -124,8 +138,8 @@ class LowStockItem {
   factory LowStockItem.fromJson(Map<String, dynamic> json) => LowStockItem(
     id: json['id'] as String? ?? '',
     name: json['name'] as String? ?? '',
-    quantity: json['quantity'] as int? ?? 0,
-    threshold: json['threshold'] as int? ?? 0,
+    quantity: wholeNumber(json['quantity']),
+    threshold: wholeNumber(json['threshold']),
   );
 }
 
@@ -147,9 +161,9 @@ class TrendPoint {
 
   factory TrendPoint.fromJson(Map<String, dynamic> json) => TrendPoint(
     date: BusinessDate.parse(json['date'] as String?),
-    sales: Money.parse(json['sales'] as String?),
-    purchases: Money.parse(json['purchases'] as String?),
-    expenses: Money.parse(json['expenses'] as String?),
+    sales: Money.parse(json['sales']),
+    purchases: Money.parse(json['purchases']),
+    expenses: Money.parse(json['expenses']),
     production: int.tryParse('${json['production'] ?? 0}') ?? 0,
   );
 }
@@ -163,13 +177,14 @@ class LabelledAmount {
 
   factory LabelledAmount.fromJson(Map<String, dynamic> json) => LabelledAmount(
     label: json['label'] as String? ?? '',
-    amount: Money.parse(json['amount'] as String?),
+    amount: Money.parse(json['amount']),
   );
 }
 
 /// The whole GET /erp/reports/summary payload.
 class DashboardSummary {
   const DashboardSummary({
+    required this.asOf,
     required this.financial,
     required this.positions,
     required this.stock,
@@ -179,6 +194,8 @@ class DashboardSummary {
     required this.cashFlow,
   });
 
+  /// The day whose close the balances and stock describe.
+  final String asOf;
   final FinancialSummary financial;
   final PositionSummary positions;
   final StockSummary stock;
@@ -210,6 +227,7 @@ class DashboardSummary {
         (json[key] as Map?)?.cast<String, dynamic>() ?? const {};
 
     return DashboardSummary(
+      asOf: BusinessDate.parse(json['asOf'] as String?),
       financial: FinancialSummary.fromJson(section('financial')),
       positions: PositionSummary.fromJson(section('positions')),
       stock: StockSummary.fromJson(section('stock')),

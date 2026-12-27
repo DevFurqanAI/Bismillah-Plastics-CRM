@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/src/common/paged_query.dart';
+import 'package:mobile/src/sales/sales_repository.dart';
 
 /// The server's query schemas are strict objects: an unsupported parameter is
 /// rejected with 400 VALIDATION_ERROR rather than ignored. These tests read the
@@ -39,9 +40,11 @@ void main() {
 
   /// Everything the app would send for this allowlist, worst case: a search
   /// term present and page 2 requested.
-  Set<String> sent(Set<String> allow) => const ListQuery(
-    search: 'anything',
-  ).toParams(2, allow: allow).keys.toSet();
+  Set<String> sent(Set<String> allow) =>
+      const ListQuery(search: 'anything')
+          .toParams(2, allow: allow)
+          .keys
+          .toSet();
 
   const cases = <String, (String, Set<String>)>{
     'masters': ('/api/v1/products', ListQuery.everything),
@@ -67,14 +70,22 @@ void main() {
     });
   });
 
-  test('registers reject sort and direction, which once broke those screens', () {
-    // Regression guard: Accounts, Employees and Expense categories all failed
-    // to load because `direction` was still being sent here.
-    final allowed = documented('/api/v1/erp/registers/{register}');
-    expect(allowed.contains('sort'), isFalse);
-    expect(allowed.contains('direction'), isFalse);
-    expect(sent(ListQuery.registers), {'page', 'pageSize', 'search', 'status'});
-  });
+  test(
+    'registers reject sort and direction, which once broke those screens',
+    () {
+      // Regression guard: Accounts, Employees and Expense categories all failed
+      // to load because `direction` was still being sent here.
+      final allowed = documented('/api/v1/erp/registers/{register}');
+      expect(allowed.contains('sort'), isFalse);
+      expect(allowed.contains('direction'), isFalse);
+      expect(sent(ListQuery.registers), {
+        'page',
+        'pageSize',
+        'search',
+        'status',
+      });
+    },
+  );
 
   test('finished-stock takes a direction but no sort key', () {
     final allowed = documented('/api/v1/finished-stock');
@@ -84,22 +95,37 @@ void main() {
     expect(sent(ListQuery.stock).contains('sort'), isFalse);
   });
 
-  test('sales endpoints take neither search nor status', () {
-    final allowed = documented('/api/v1/sales/invoices');
-    expect(allowed.contains('search'), isFalse);
-    expect(allowed.contains('status'), isFalse);
-    expect(sent(ListQuery.sales), {'page', 'pageSize', 'sort', 'direction'});
+  test('sales lists send a search, and only states the contract names', () {
+    expect(sent(ListQuery.sales), {
+      'page',
+      'pageSize',
+      'search',
+      'sort',
+      'direction',
+    });
+    final get =
+        ((spec['paths'] as Map)['/api/v1/sales/invoices'] as Map)['get'] as Map;
+    final status = (get['parameters'] as List).cast<Map>().firstWhere(
+      (p) => p['name'] == 'status',
+    );
+    final allowed = ((status['schema'] as Map)['enum'] as List).toSet();
+    for (final filter in InvoiceFilter.values) {
+      if (filter.wire != null) expect(allowed, contains(filter.wire));
+    }
   });
 
   test('endpoints that paginate only receive nothing else', () {
     // These are called with a literal map rather than ListQuery, so just
     // confirm the contract still agrees they take no filters.
-    for (final path in [
-      '/api/v1/erp/users',
-      '/api/v1/erp/audit',
-      '/api/v1/finished-stock/{id}/movements',
-    ]) {
+    for (final path in ['/api/v1/erp/users', '/api/v1/erp/audit']) {
       expect(documented(path), {'page', 'pageSize'}, reason: path);
+    }
+    for (final path in [
+      '/api/v1/finished-stock/{id}/movements',
+      '/api/v1/sales/prices/{id}',
+      '/api/v1/erp/ledgers/{scope}/{id}',
+    ]) {
+      expect(documented(path), containsAll(['page', 'pageSize']), reason: path);
     }
   });
 }

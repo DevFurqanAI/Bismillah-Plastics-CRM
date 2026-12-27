@@ -59,36 +59,31 @@ export const ApiStandardErrors = () => applyDecorators(
   ApiResponse({ status: 403, ...errorEnvelope('FORBIDDEN', 'Permission denied, or an untrusted write from a browser client.') }),
   ApiResponse({ status: 404, ...errorEnvelope('NOT_FOUND', 'Record not found.') }),
   ApiResponse({ status: 409, ...errorEnvelope('INSUFFICIENT_STOCK', 'Business rule conflict. Safe to show the message and stop.') }),
+  ApiResponse({ status: 426, ...errorEnvelope('APP_UPDATE_REQUIRED', 'Clients that do not send `X-BP-Features: settlement`, once the books hold records they would misstate.') }),
   ApiResponse({ status: 429, ...errorEnvelope('RATE_LIMITED', 'Too many attempts. Retry after a short delay.') }),
+  ApiResponse({ status: 500, ...errorEnvelope('INTERNAL_ERROR', 'Unexpected fault. Whether a posting was recorded is not certain: send it again with the same `requestId`.') }),
   ApiResponse({ status: 503, ...errorEnvelope('DATABASE_UNAVAILABLE', 'Database temporarily unavailable. Retry is safe.') }),
 );
 
-export const paginationMeta = {
-  type: 'object',
-  required: ['page', 'pageSize', 'total', 'totalPages'],
-  properties: {
-    page: { type: 'integer', minimum: 1 },
-    pageSize: { type: 'integer', minimum: 1, maximum: 100 },
-    total: { type: 'integer', minimum: 0 },
-    totalPages: { type: 'integer', minimum: 0 },
-  },
-} as const;
+const paginationMeta = z.object({
+  page: z.number().int().min(1), pageSize: z.number().int().min(1).max(100), total: z.number().int().min(0), totalPages: z.number().int().min(0),
+});
+
+function resultSchema(schema: z.ZodType): Schema {
+  const { $schema: _ignored, ...rest } = z.toJSONSchema(schema, { io: 'output' }) as Schema;
+  // Published open: clients must tolerate new fields, or adding one would break them.
+  return JSON.parse(JSON.stringify(rest), (_key, value) => {
+    if (value && typeof value === 'object' && value.additionalProperties === false) delete value.additionalProperties;
+    return value;
+  });
+}
+/// A success response documented exactly as sent, with no envelope added.
+export const ApiResult = (status: number, description: string, schema: z.ZodType) =>
+  ApiResponse({ status, description, schema: resultSchema(schema) as never });
 
 // Responses are wrapped: { data } for a record, { data, meta } for a page.
-export const ApiRecord = (description: string) => ApiResponse({
-  status: 200, description,
-  schema: { type: 'object', required: ['data'], properties: { data: { type: 'object' } } } as never,
-});
-
-export const ApiCreatedRecord = (description: string) => ApiResponse({
-  status: 201, description,
-  schema: { type: 'object', required: ['data'], properties: { data: { type: 'object' } } } as never,
-});
-
-export const ApiPage = (description: string) => ApiResponse({
-  status: 200, description,
-  schema: {
-    type: 'object', required: ['data', 'meta'],
-    properties: { data: { type: 'array', items: { type: 'object' } }, meta: paginationMeta },
-  } as never,
-});
+export const ApiRecord = (description: string, data: z.ZodType) => ApiResult(200, description, z.object({ data }));
+export const ApiCreatedRecord = (description: string, data: z.ZodType) => ApiResult(201, description, z.object({ data }));
+export const ApiPage = (description: string, row: z.ZodType, extras: z.ZodRawShape = {}) =>
+  ApiResult(200, description, z.object({ data: z.array(row), meta: paginationMeta, ...extras }));
+export const ApiNoContent = (description: string) => ApiResponse({ status: 204, description });

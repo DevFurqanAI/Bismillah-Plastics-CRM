@@ -13,7 +13,14 @@ class ApiConfig {
   /// Sent on every request. The server skips the browser CSRF check only for
   /// native clients, and uses this to decide whether to issue a bearer token
   /// instead of a session cookie.
-  static const clientHeader = {'X-BP-Client': 'native'};
+  ///
+  /// The features name the records this app can show correctly. Without them
+  /// the server withholds business data once such records exist, because older
+  /// apps would show wrong balances. Add to it only with the screens to match.
+  static const clientHeader = {
+    'X-BP-Client': 'native',
+    'X-BP-Features': 'settlement',
+  };
 
   /// Writes serialise behind a single database advisory lock and the posting
   /// transaction allows 20s, plus up to 10s waiting for the lock. Timing out

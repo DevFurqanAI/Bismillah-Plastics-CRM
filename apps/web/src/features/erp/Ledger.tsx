@@ -6,6 +6,8 @@ import { Button, Notice, PageHeader, Panel } from '../../components/ui';
 import { type Page } from './api';
 import { apiQuery, businessDate, recordId } from '../../app/query-contract';
 import { EntryForm } from './Transactions';
+import { PartyPosition } from './Settlement';
+import { wholeList } from '../../app/whole-list';
 import { Back, Document, Pager, Picker, PrintButton, Result, Table, ExportButtons, exportRows, type ExportFormat, isoDay, labelKind, money, useLoad } from './shared';
 
 type Entry = {id:string; date:string; kind:string; reference:string; notes:string; amount:string; balance:string};
@@ -17,7 +19,7 @@ const captions = {customers:'Customer ledger',suppliers:'Supplier ledger',accoun
 function sourceLink(row:Entry) {
   const id=row.id.split(':')[0];
   if(row.kind==='OPENING')return null;
-  if(row.kind==='INVOICE'||row.kind==='SALE_RETURN')return '/sales/invoices/'+id;
+  if(row.kind==='INVOICE')return '/sales/invoices/'+id;
   if(row.kind==='CUSTOMER_RECEIPT'||row.kind==='RECEIPT_REVERSAL')return '/sales/receipts/'+id;
   return '/transactions/'+id;
 }
@@ -43,7 +45,7 @@ export function Ledger({scope,fixedId}: {scope:'customers'|'suppliers'|'accounts
 }
 function LedgerRecords({scope,id}: {scope:'customers'|'suppliers'|'accounts';id:string}) {
   const [{from,to,page:number,size},set]=useListState({from:'',to:'',page:1,size:20},{from:businessDate,to:businessDate});
-  const [opening,setOpening]=useState(false),[exporting,setExporting]=useState(false),[exportError,setExportError]=useState(false);
+  const [opening,setOpening]=useState(false),[owing,setOwing]=useState(true),[exporting,setExporting]=useState(false),[exportError,setExportError]=useState(false);
   const path='/erp/ledgers/'+scope+'/'+id;
   const load=useLoad(s=>getLedger(path+apiQuery('/erp/ledgers',{from,to,page:number,pageSize:size}),s),[path,from,to,number,size].join('/'));
   const account=scope==='accounts';
@@ -51,23 +53,22 @@ function LedgerRecords({scope,id}: {scope:'customers'|'suppliers'|'accounts';id:
   async function download(format:ExportFormat) {
     setExporting(true);setExportError(false);
     try {
-      const rows:Entry[]=[];
-      for(let p=1;;p++){
-        const result=await getLedger(path+apiQuery('/erp/ledgers',{from,to,page:p,pageSize:100}));
-        rows.push(...result.data);
-        if(p>=result.meta.totalPages)break;
-      }
+      const rows=await wholeList<Entry>(p=>getLedger(path+apiQuery('/erp/ledgers',{from,to,page:p,pageSize:100})));
       await exportRows(format,scope+'-statement',headers,rows.map(r=>[isoDay(r.date),labelKind(r.kind),r.reference,...split(r.amount),r.balance,r.notes]));
     }catch{setExportError(true);}finally{setExporting(false);}
   }
   return <>
     <Panel><FilterBar active={!!(from||to)} onClear={()=>set({from:'',to:'',page:1})}>
       <DateFilter from={from} to={to} onChange={(from,to)=>set({from,to,page:1})}/>
-      <PrintButton label="Print statement page"/>
+      <PrintButton label="Print or save page as PDF"/>
       <ExportButtons disabled={!load.data?.meta.total} busy={exporting} download={format=>void download(format)}/>
-      {!account&&<Button variant="secondary" onClick={()=>setOpening(!opening)}>{opening?'Close opening balance form':'Record opening balance'}</Button>}
+      <Button variant="secondary" onClick={()=>setOpening(!opening)}>{opening?'Close opening balance form':account?'Correct opening balance':'Record opening balance'}</Button>
     </FilterBar>{exportError&&<Notice tone="danger">The export failed. Try again.</Notice>}</Panel>
-    {opening&&!account&&<EntryForm kind={scope==='customers'?'CUSTOMER_OPENING':'SUPPLIER_OPENING'} inline party={id}
+    {opening&&!account&&<Panel><label className="ui-field">When you started using this system<select value={owing?'owing':'credit'} onChange={e=>setOwing(e.target.value==='owing')}>
+      <option value="owing">{scope==='customers'?'The customer owed us money':'We owed the supplier money'}</option>
+      <option value="credit">{scope==='customers'?'We held credit for the customer':'We had paid the supplier in advance'}</option></select></label></Panel>}
+    {opening&&<EntryForm key={String(owing)} inline {...(account?{kind:'ACCOUNT_OPENING_CORRECTION' as const,accountId:id}
+      :{party:id,kind:scope==='customers'?owing?'CUSTOMER_OPENING' as const:'CUSTOMER_OPENING_CREDIT' as const:owing?'SUPPLIER_OPENING' as const:'SUPPLIER_OPENING_ADVANCE' as const})}
       done={()=>{setOpening(false);load.retry();}}/>}
     <Result load={load}>{result=><><Document title={captions[scope]+' · '+result.name}>
       <div className="document-summary"><span>{from||'From first entry'} to {to||'today'}</span><span>Page {result.meta.page} of {Math.max(1,result.meta.totalPages)}</span></div>
@@ -82,6 +83,7 @@ function LedgerRecords({scope,id}: {scope:'customers'|'suppliers'|'accounts';id:
         {key:'credit',label:headers[4],render:r=>money(split(r.amount)[1])},{key:'balance',label:headers[5],render:r=>money(r.balance)},
         {key:'notes',label:headers[6],render:r=>r.notes||'—'},
       ]}/>
-    </Document><div className="no-print"><Pager meta={result.meta} change={(page,size)=>set({page,size})}/></div></>}</Result>
+    </Document><div className="no-print"><Pager meta={result.meta} change={(page,size)=>set({page,size})}/></div>
+      {!account&&<PartyPosition key={result.balance+result.meta.total} scope={scope} id={id}/>}</>}</Result>
   </>;
 }

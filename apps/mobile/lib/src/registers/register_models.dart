@@ -64,9 +64,9 @@ class PaymentAccount extends RegisterRecord {
     revision: json['revision'] as int? ?? 1,
     kind: json['kind'] as String? ?? 'CASH',
     details: json['details'] as String? ?? '',
-    openingBalance: Money.parse(json['openingBalance'] as String?),
+    openingBalance: Money.parse(json['openingBalance']),
     openingDate: BusinessDate.parse(json['openingDate'] as String?),
-    balance: Money.parseNullable(json['balance'] as String?),
+    balance: Money.parseNullable(json['balance']),
   );
 }
 

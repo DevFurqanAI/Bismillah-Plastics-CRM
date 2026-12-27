@@ -3,9 +3,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../api/api_exception.dart';
+import '../../api/submission.dart';
 import '../../common/business_date.dart';
 import '../../common/money.dart';
 import '../../common/widgets/async_view.dart';
+import '../../common/widgets/date_field.dart';
+import '../../common/widgets/line_editor.dart';
+import '../../common/widgets/submission_ui.dart';
 import '../../common/widgets/unsaved_changes.dart';
 import '../register_models.dart';
 import '../register_repository.dart';
@@ -53,7 +57,10 @@ class _RegisterFormScreenState extends ConsumerState<RegisterFormScreen> {
 
     _isActive = existing?.isActive ?? true;
     _accountKind = account?.kind ?? 'CASH';
-    _openingDate = account?.openingDate ?? BusinessDate.today();
+    // An employee's joining date shares this field; starting it at today would
+    // overwrite the real one on the next save.
+    _openingDate =
+        account?.openingDate ?? employee?.joiningDate ?? BusinessDate.today();
 
     _fields = {
       'name': TextEditingController(text: existing?.name ?? ''),
@@ -99,9 +106,7 @@ class _RegisterFormScreenState extends ConsumerState<RegisterFormScreen> {
         if (!_isEdit) {
           body['kind'] = _accountKind;
           body['openingDate'] = _openingDate;
-          body['openingBalance'] = _text('openingBalance').isEmpty
-              ? '0'
-              : _text('openingBalance');
+          body['openingBalance'] = moneyBody(_text('openingBalance'));
         }
       case RegisterKind.employees:
         body.addAll({
@@ -131,14 +136,25 @@ class _RegisterFormScreenState extends ConsumerState<RegisterFormScreen> {
       final repository = ref.read(registerRepositoryProvider);
       if (_isEdit) {
         await repository.update(_kind, widget.existing!.id, _body());
+      } else if (_kind == RegisterKind.accounts) {
+        final outcome = await submitPosting(
+          context,
+          ref,
+          path: '/erp/registers/accounts',
+          body: _body(),
+          label: 'New account ${_text('name')}',
+        );
+        if (!mounted) return;
+        if (outcome is SubmissionRejected) throw outcome.failure;
+        _submitted = true;
+        reportPosting(context, outcome, 'Account created.');
+        Navigator.pop(context, true);
+        return;
       } else {
         await repository.create(_kind, _body());
       }
-      // Pickers elsewhere read these lists, so refresh them too.
-      ref.invalidate(activeAccountsProvider);
-      ref.invalidate(activeCategoriesProvider);
-      ref.invalidate(activeEmployeesProvider);
       if (!mounted) return;
+      ref.invalidate(registerListProvider);
       _submitted = true;
       showSuccess(
         context,
@@ -151,29 +167,6 @@ class _RegisterFormScreenState extends ConsumerState<RegisterFormScreen> {
       showApiError(context, failure);
     } finally {
       if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _pickDate() async {
-    final parts = _openingDate.split('-').map(int.tryParse).toList();
-    final initial = parts.length == 3 && !parts.contains(null)
-        ? DateTime(parts[0]!, parts[1]!, parts[2]!)
-        : DateTime.now();
-
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: initial,
-      firstDate: DateTime(2000),
-      // The server rejects a business date in the future.
-      lastDate: DateTime.now(),
-    );
-    if (picked != null) {
-      setState(() {
-        _openingDate =
-            '${picked.year.toString().padLeft(4, '0')}-'
-            '${picked.month.toString().padLeft(2, '0')}-'
-            '${picked.day.toString().padLeft(2, '0')}';
-      });
     }
   }
 
@@ -282,19 +275,11 @@ class _RegisterFormScreenState extends ConsumerState<RegisterFormScreen> {
     );
   }
 
-  Widget _dateField(String label) => Padding(
-    padding: const EdgeInsets.only(bottom: 16),
-    child: InkWell(
-      onTap: _busy ? null : _pickDate,
-      child: InputDecorator(
-        decoration: InputDecoration(
-          labelText: label,
-          border: const OutlineInputBorder(),
-          suffixIcon: const Icon(Icons.calendar_today_outlined, size: 18),
-        ),
-        child: Text(BusinessDate.display(_openingDate)),
-      ),
-    ),
+  Widget _dateField(String label) => BusinessDateField(
+    label: label,
+    value: _openingDate,
+    enabled: !_busy,
+    onChanged: (value) => setState(() => _openingDate = value),
   );
 
   Widget _field(
@@ -330,9 +315,7 @@ class _RegisterFormScreenState extends ConsumerState<RegisterFormScreen> {
     key,
     label,
     keyboardType: const TextInputType.numberWithOptions(decimal: true),
-    formatters: [
-      FilteringTextInputFormatter.allow(RegExp(r'^\d{0,12}(\.\d{0,2})?')),
-    ],
+    formatters: [moneyInput],
   );
 }
 

@@ -31,8 +31,13 @@ export function buildOpenApiDocument(app: Parameters<typeof SwaggerModule.create
       '- Business dates are `YYYY-MM-DD` in the Asia/Karachi business day. Timestamps are UTC ISO-8601.',
       '- Writes that move money or stock require a client-generated `requestId` (UUID v4) and are',
       '  safely replayable with the same key and body.',
+      '- A lost reply is settled by resending the same body with the same `requestId`, or by asking',
+      '  `GET /api/v1/erp/requests/{requestId}` what became of it.',
       '- Browser clients authenticate with the session cookie and must send `Origin` and `X-BP-Request: 1`',
       '  on writes. Native clients authenticate with a bearer token and must send `X-BP-Client: native`.',
+      '  Sending both credentials is refused with 400 AMBIGUOUS_CREDENTIALS.',
+      '- 403 PASSWORD_CHANGE_REQUIRED means the account holds a temporary password: only',
+      '  `/auth/me`, `/auth/password/change` and `/auth/logout` work until it is changed.',
     ].join('\n'))
     .build());
 }
@@ -41,6 +46,7 @@ export async function createApp() {
   const config = readEnvironment();
   const app = await NestFactory.create(AppModule, { abortOnError: false, logger: new ConsoleLogger({ json: true }) });
   try {
+    app.getHttpAdapter().getInstance().set('trust proxy', config.proxyHops);
     app.use(requestContext);
     // Loopback development is plain HTTP, so HSTS and upgrade-insecure-requests
     // are disabled there: both would instruct the browser to retry over a TLS
@@ -50,7 +56,7 @@ export async function createApp() {
       ? { strictTransportSecurity: { maxAge: 31_536_000, includeSubDomains: true } }
       : { strictTransportSecurity: false, contentSecurityPolicy: { directives: { upgradeInsecureRequests: null } } }));
     app.enableCors({ origin: [...config.allowedOrigins], credentials: true,
-      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'], allowedHeaders: ['Content-Type', 'Authorization', 'X-BP-Request'], exposedHeaders: ['X-Request-Id'] });
+      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'], allowedHeaders: ['Content-Type', 'Authorization', 'X-BP-Request', 'X-BP-Features'], exposedHeaders: ['X-Request-Id'] });
     app.setGlobalPrefix('api/v1');
     app.useGlobalFilters(new ApiExceptionFilter(app.get(HttpAdapterHost)));
     app.enableShutdownHooks();

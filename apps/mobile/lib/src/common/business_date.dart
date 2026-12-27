@@ -42,6 +42,21 @@ class BusinessDate {
     return '${parts[2]} ${_months[month - 1]} ${parts[0]}';
   }
 
+  /// A calendar day for Flutter's date widgets, which compare local dates.
+  static DateTime calendar(String iso) {
+    final day = DateTime.tryParse(iso) ?? _nowInKarachi();
+    return DateTime(day.year, day.month, day.day);
+  }
+
+  static String fromCalendar(DateTime day) => _format(day);
+
+  /// "2026-12-27 14:05" in Karachi, for when something was recorded.
+  static String moment(DateTime when) {
+    final local = when.toUtc().add(_offset);
+    String two(int value) => value.toString().padLeft(2, '0');
+    return '${_format(local)} ${two(local.hour)}:${two(local.minute)}';
+  }
+
   static DateTime _nowInKarachi() => DateTime.now().toUtc().add(_offset);
 
   static String _format(DateTime date) =>

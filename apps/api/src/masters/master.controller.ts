@@ -3,6 +3,7 @@ import { ApiBearerAuth, ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swa
 import { RequireAccess } from '../auth/access.decorators.js';
 import { SchemaPipe } from '../common/validation/schema.pipe.js';
 import { ApiCreatedRecord, ApiPage, ApiRecord, ApiStandardErrors, ApiZodBody, ApiZodQuery } from '../common/http/openapi.js';
+import * as contract from '../common/http/contract.js';
 import { MasterService } from './master.service.js';
 import { idSchema,listSchema,productSchema,partySchema,productUpdateSchema,partyUpdateSchema,statusSchema,type ListQuery,type ProductInput,type PartyInput,type StatusInput } from './master.schemas.js';
 
@@ -15,27 +16,27 @@ export class ProductController {
   constructor(private readonly service:MasterService) {}
   @Get() @RequireAccess({permissions:['products.read']})
   @ApiOperation({summary:'List products with search, filtering, sorting and pagination'})
-  @ApiPage('A page of products.')
+  @ApiPage('A page of products.', contract.product)
   @ApiZodQuery(listSchema)
   list(@Query(new SchemaPipe(listSchema)) query:ListQuery) {return this.service.productList(query);}
   @Get(':id') @RequireAccess({permissions:['products.read']})
   @ApiOperation({summary:'Get a product by id'})
-  @ApiRecord('A product.')
+  @ApiRecord('A product.', contract.product)
   get(@Param('id',new SchemaPipe(idSchema)) id:string) {return this.service.productGet(id);}
   @Post() @RequireAccess({permissions:['products.write']})
   @ApiOperation({summary:'Create a product'})
   @ApiZodBody(productSchema,'Only `name` is required. Prices are exact decimal strings.')
-  @ApiCreatedRecord('The created product.')
+  @ApiCreatedRecord('The created product.', contract.productWrite)
   create(@Body(new SchemaPipe(productSchema)) input:ProductInput) {return this.service.productCreate(input);}
   @Patch(':id') @RequireAccess({permissions:['products.write']})
   @ApiOperation({summary:'Update a product (optimistic concurrency via revision)'})
   @ApiZodBody(productUpdateSchema,'Send the `revision` you last read; a stale value returns 409 STALE_RECORD.')
-  @ApiRecord('The updated product with an incremented `revision`.')
+  @ApiRecord('The updated product with an incremented `revision`.', contract.productWrite)
   update(@Param('id',new SchemaPipe(idSchema)) id:string,@Body(new SchemaPipe(productUpdateSchema)) input:ProductInput&{revision:number}) {return this.service.productUpdate(id,input);}
   @Patch(':id/status') @RequireAccess({permissions:['products.write']})
   @ApiOperation({summary:'Activate or deactivate a product'})
   @ApiZodBody(statusSchema)
-  @ApiRecord('The product with its new status.')
+  @ApiRecord('The product with its new status.', contract.productWrite)
   status(@Param('id',new SchemaPipe(idSchema)) id:string,@Body(new SchemaPipe(statusSchema)) input:StatusInput) {return this.service.productStatus(id,input);}
 }
 
@@ -48,27 +49,27 @@ export class CustomerController {
   constructor(private readonly service:MasterService) {}
   @Get() @RequireAccess({permissions:['customers.read']})
   @ApiOperation({summary:'List customers with search, filtering, sorting and pagination'})
-  @ApiPage('A page of customers.')
+  @ApiPage('A page of customers.', contract.party)
   @ApiZodQuery(listSchema)
   list(@Query(new SchemaPipe(listSchema)) query:ListQuery) {return this.service.customerList(query);}
   @Get(':id') @RequireAccess({permissions:['customers.read']})
   @ApiOperation({summary:'Get a customer by id'})
-  @ApiRecord('A customer.')
+  @ApiRecord('A customer.', contract.party)
   get(@Param('id',new SchemaPipe(idSchema)) id:string) {return this.service.customerGet(id);}
   @Post() @RequireAccess({permissions:['customers.write']})
   @ApiOperation({summary:'Create a customer'})
   @ApiZodBody(partySchema,'Only `name` is required. Record an opening balance from the ledger, not here.')
-  @ApiCreatedRecord('The created customer.')
+  @ApiCreatedRecord('The created customer.', contract.party)
   create(@Body(new SchemaPipe(partySchema)) input:PartyInput) {return this.service.customerCreate(input);}
   @Patch(':id') @RequireAccess({permissions:['customers.write']})
   @ApiOperation({summary:'Update a customer (optimistic concurrency via revision)'})
   @ApiZodBody(partyUpdateSchema,'Send the `revision` you last read; a stale value returns 409 STALE_RECORD.')
-  @ApiRecord('The updated customer with an incremented `revision`.')
+  @ApiRecord('The updated customer with an incremented `revision`.', contract.party)
   update(@Param('id',new SchemaPipe(idSchema)) id:string,@Body(new SchemaPipe(partyUpdateSchema)) input:PartyInput&{revision:number}) {return this.service.customerUpdate(id,input);}
   @Patch(':id/status') @RequireAccess({permissions:['customers.write']})
   @ApiOperation({summary:'Activate or deactivate a customer'})
   @ApiZodBody(statusSchema)
-  @ApiRecord('The customer with its new status.')
+  @ApiRecord('The customer with its new status.', contract.party)
   status(@Param('id',new SchemaPipe(idSchema)) id:string,@Body(new SchemaPipe(statusSchema)) input:StatusInput) {return this.service.customerStatus(id,input);}
 }
 
@@ -81,26 +82,26 @@ export class SupplierController {
   constructor(private readonly service:MasterService) {}
   @Get() @RequireAccess({permissions:['suppliers.read']})
   @ApiOperation({summary:'List suppliers with search, filtering, sorting and pagination'})
-  @ApiPage('A page of suppliers.')
+  @ApiPage('A page of suppliers.', contract.party)
   @ApiZodQuery(listSchema)
   list(@Query(new SchemaPipe(listSchema)) query:ListQuery) {return this.service.supplierList(query);}
   @Get(':id') @RequireAccess({permissions:['suppliers.read']})
   @ApiOperation({summary:'Get a supplier by id'})
-  @ApiRecord('A supplier.')
+  @ApiRecord('A supplier.', contract.party)
   get(@Param('id',new SchemaPipe(idSchema)) id:string) {return this.service.supplierGet(id);}
   @Post() @RequireAccess({permissions:['suppliers.write']})
   @ApiOperation({summary:'Create a supplier'})
   @ApiZodBody(partySchema,'Only `name` is required. Record an opening balance from the ledger, not here.')
-  @ApiCreatedRecord('The created supplier.')
+  @ApiCreatedRecord('The created supplier.', contract.party)
   create(@Body(new SchemaPipe(partySchema)) input:PartyInput) {return this.service.supplierCreate(input);}
   @Patch(':id') @RequireAccess({permissions:['suppliers.write']})
   @ApiOperation({summary:'Update a supplier (optimistic concurrency via revision)'})
   @ApiZodBody(partyUpdateSchema,'Send the `revision` you last read; a stale value returns 409 STALE_RECORD.')
-  @ApiRecord('The updated supplier with an incremented `revision`.')
+  @ApiRecord('The updated supplier with an incremented `revision`.', contract.party)
   update(@Param('id',new SchemaPipe(idSchema)) id:string,@Body(new SchemaPipe(partyUpdateSchema)) input:PartyInput&{revision:number}) {return this.service.supplierUpdate(id,input);}
   @Patch(':id/status') @RequireAccess({permissions:['suppliers.write']})
   @ApiOperation({summary:'Activate or deactivate a supplier'})
   @ApiZodBody(statusSchema)
-  @ApiRecord('The supplier with its new status.')
+  @ApiRecord('The supplier with its new status.', contract.party)
   status(@Param('id',new SchemaPipe(idSchema)) id:string,@Body(new SchemaPipe(statusSchema)) input:StatusInput) {return this.service.supplierStatus(id,input);}
 }

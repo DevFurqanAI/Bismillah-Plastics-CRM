@@ -7,12 +7,15 @@ import { Notice, PageHeader, Panel, Status } from '../../components/ui';
 import { todayKarachi } from '../sales/sales-model';
 import { page, query, resource } from './api';
 import { apiQuery, breakdownGroup, breakdownOrder, businessDate, reportPeriod } from '../../app/query-contract';
+import { wholeList } from '../../app/whole-list';
 import { Document, Pager, PrintButton, Result, Table, ExportButtons, exportRows, type ExportFormat, labelKind, money, useLoad } from './shared';
 
 type Trend = {date:string;sales:string;purchases:string;expenses:string;production:string};
 type Summary = {
-  financial:{sales:string;returns:string;discounts:string;purchases:string;expenses:string;cogs:string|null;gross:string|null;net:string|null};
-  positions:{receivable:string;payable:string;customerCredits:string;supplierAdvances:string;cash:string;bank:string;invoiceCount:number;billCount:number};
+  asOf:string;
+  financial:{sales:string;returns:string;discounts:string;purchases:string;expenses:string;cogs:string|null;gross:string|null;net:string|null;
+    inventoryLoss:string|null;inventoryLossKnown:string;uncostedLosses:number};
+  positions:{receivable:string;payable:string;customerCredits:string;supplierAdvances:string;customerUnallocated:string;supplierUnallocated:string;cash:string;bank:string;invoiceCount:number;billCount:number};
   stock:{quantity:string;tracked:number;low:number;valuation:string|null};
   lowStock:{id:string;name:string;quantity:number;threshold:number}[];
   trend:Trend[];expenses:{label:string;amount:string}[];cashFlow:{label:string;amount:string}[];
@@ -90,12 +93,13 @@ export function Dashboard() {
   const load=useSummary(range);
   return <section className="dashboard"><PageHeader title="Overview" description="Sales, cash and factory operations" actions={<ActionLink variant="primary" to="/sales/new">New invoice <ArrowRight size={16}/></ActionLink>}/>
     {filters}
-    <Result load={load}>{({financial:f,positions:p,stock:s,lowStock,trend,expenses})=><>
+    <Result load={load}>{({asOf,financial:f,positions:p,stock:s,lowStock,trend,expenses})=><>
       <article className="finance-hero">
         <header><span><CircleDollarSign size={17}/> Net profit estimate</span><ActionLink size="sm" to={'/profit-loss'+query({period:'custom',...range})}>Profit &amp; loss <ArrowRight size={14}/></ActionLink></header>
         <strong className={f.net?.startsWith('-')?'bad':undefined}>{money(f.net)}</strong>
-        <p>{f.net===null?'A posted sale is missing a unit cost for this period.':'Based on standard unit costs at the time of posting.'}</p>
+        <p>{f.net===null?f.cogs===null?'A posted sale is missing a unit cost for this period.':'Damaged stock in this period has no recorded cost.':'Based on standard unit costs at the time of posting.'}</p>
         <dl><div><dt>Net sales</dt><dd>{money(f.sales)}</dd></div><div><dt>Estimated cost of goods sold</dt><dd>{money(f.cogs)}</dd></div>
+          <div><dt>Estimated inventory loss</dt><dd>{money(f.inventoryLoss)}</dd></div>
           <div><dt>Operating expenses</dt><dd>{money(f.expenses)}</dd></div></dl>
       </article>
       <div className="metric-grid metric-overview">
@@ -104,6 +108,7 @@ export function Dashboard() {
         <Metric label="Operating expenses" value={money(f.expenses)} icon={<ArrowDownLeft size={18}/>} tone="amber" href={'/expenses'+query(range)} series={trend.map(row=>Number(row.expenses))}/>
       </div>
       <div className="dashboard-charts"><TrendChart rows={trend}/><Breakdown rows={expenses} title="Expenses by category"/></div>
+      <p>Balances and stock at close of {asOf}.</p>
       <div className="metric-grid">
         <Metric href="/reports?group=customer-balances" label="Customer receivables" value={money(p.receivable)} icon={<Receipt size={18}/>} detail={p.invoiceCount+' outstanding invoices'}/>
         <Metric href="/reports?group=supplier-balances" label="Supplier payables" value={money(p.payable)} icon={<ShoppingCart size={18}/>} tone="amber" detail={p.billCount+' outstanding bills'}/>
@@ -129,13 +134,16 @@ function FinanceResults({summary,profit}: {summary:Summary;profit:boolean}) {
   const f=summary.financial;
   const p=summary.positions;
   const fields=profit?[['Net sales',f.sales],['Sales returns',f.returns],['Discounts, net of returns',f.discounts],
-    ['Estimated cost of goods sold',f.cogs],['Estimated gross profit',f.gross],['Operating expenses',f.expenses],['Estimated net profit',f.net]]
+    ['Estimated cost of goods sold',f.cogs],['Estimated gross profit',f.gross],['Estimated inventory loss',f.inventoryLoss],['Operating expenses',f.expenses],['Estimated net profit',f.net]]
     :[['Net sales',f.sales],['Net purchases',f.purchases],['Operating expenses',f.expenses],['Customer receivables',p.receivable],
-      ['Customer credits',p.customerCredits],['Supplier payables',p.payable],['Supplier advances',p.supplierAdvances],['Cash',p.cash],['Bank',p.bank],
+      ['Customers in credit',p.customerCredits],['Supplier payables',p.payable],['Suppliers in advance',p.supplierAdvances],['Customer payments and credits not allocated',p.customerUnallocated],
+      ['Supplier payments and credits not allocated',p.supplierUnallocated],['Cash',p.cash],['Bank',p.bank],
       ['Stock valuation estimate',summary.stock.valuation]];
   return <><dl className="checks">{fields.map(([label,value])=><div key={label}><dt>{label}</dt><dd>{money(value)}</dd></div>)}</dl>
     {profit&&<p>Estimated cost uses the direct standard unit cost saved when each invoice was issued. {f.cogs===null?'Cost and profit are unavailable because at least one sale or return in the period lacks a recorded cost.':''}</p>}
-    {!profit&&<><h2>Cash flow by posting type</h2><Table rows={summary.cashFlow.map(r=>({...r,id:r.label}))} columns={[
+    {profit&&<p>Inventory loss is stock recorded as damaged, and returned goods that could not be resold, at the standard cost on that day. It is not part of cost of goods sold, so do not enter it again as an expense. Stock adjustments are not included.
+      {f.uncostedLosses>0?' '+f.uncostedLosses+(f.uncostedLosses===1?' loss has':' losses have')+' no recorded cost, so the loss and net profit are unavailable; the known part is '+money(f.inventoryLossKnown)+'. Open the entry under Damaged stock to supply its cost.':''}</p>}
+    {!profit&&<><p>Receivables, payables, cash, bank and stock are at close of {summary.asOf}. Stock is valued at today’s standard unit costs.</p><h2>Cash flow by posting type</h2><Table rows={summary.cashFlow.map(r=>({...r,id:r.label}))} columns={[
       {key:'category',label:'Posting',render:r=>labelKind(r.label)},{key:'amount',label:'Net amount',render:r=>money(r.amount)},
     ]}/></>}
   </>;
@@ -146,7 +154,7 @@ const groups=[
   ['customer-balances','Customer balances'],['supplier-balances','Supplier balances'],
 ] as const;
 type Group = typeof groups[number][0];
-type ReportRow={id:string;name:string;amount:string};
+type ReportRow={id:string;name:string;amount:string;net:string|null};
 function ReportBreakdown({range}: {range:{from:string;to:string}}) {
   const [{group:selected,search,order,reportPage:number,reportSize:size},set]=useListState({group:'customer-sales',search:'',order:'value',reportPage:1,reportSize:20},
     {group:breakdownGroup,order:breakdownOrder});
@@ -163,17 +171,12 @@ function ReportBreakdown({range}: {range:{from:string;to:string}}) {
   const filter={group,search,order,...range};
   const path='/erp/reports/breakdown';
   const load=useLoad(s=>page<ReportRow>(path+apiQuery('/erp/reports/breakdown',{...filter,page:number,pageSize:size}),s),JSON.stringify([filter,number,size]));
-  const quantity=group.includes('production');
+  const quantity=group.includes('production'),products=group==='product-sales';
   async function download(format:ExportFormat) {
     setBusy(true);setError(false);
     try{
-      const rows:ReportRow[]=[];
-      for(let p=1;;p++){
-        const result=await page<ReportRow>(path+apiQuery('/erp/reports/breakdown',{...filter,page:p,pageSize:100}));
-        rows.push(...result.data);
-        if(p>=result.meta.totalPages)break;
-      }
-      await exportRows(format,group,['Name',quantity?'Quantity':'Amount (PKR)'],rows.map(r=>[r.name,r.amount]));
+      const rows=await wholeList(p=>page<ReportRow>(path+apiQuery('/erp/reports/breakdown',{...filter,page:p,pageSize:100})));
+      await exportRows(format,group,['Name',quantity?'Quantity':products?'Gross (PKR)':'Amount (PKR)',...(products?['Net (PKR)']:[])],rows.map(r=>[r.name,r.amount,...(products?[r.net]:[])]));
     }catch{setError(true);}finally{setBusy(false);}
   }
   return <Panel title="Business breakdowns"><FilterBar active={!!search||order!=='value'} onClear={()=>set({search:'',order:'value',reportPage:1})}>
@@ -184,13 +187,14 @@ function ReportBreakdown({range}: {range:{from:string;to:string}}) {
       <option value="value">Highest value</option><option value="name">Name</option></select></label>
     <ExportButtons disabled={!load.data?.meta.total} busy={busy} download={format=>void download(format)}/>
   </FilterBar>
-    {group==='product-sales'&&<p>Product totals include line rates before invoice-level discounts and charges.</p>}
+    {products&&<p>Gross is before invoice discounts and charges. Net shares those across each invoice’s products and matches total sales.</p>}
     {group.endsWith('balances')&&<p>Balances include all entries through the end date.</p>}
     {error&&<Notice tone="danger">Could not export the report.</Notice>}
     <Result load={load}>{result=><><Table rows={result.data} rowHref={destination} filtered={!!search}
       emptyTitle="Nothing to report" emptyDescription="No posted records fall in the selected period for this breakdown."
       columns={[{key:'name',label:'Name',render:r=>r.name},
-      {key:'value',label:quantity?'Quantity':'Value',render:r=>quantity?r.amount:money(r.amount)}]}/>
+      {key:'value',label:quantity?'Quantity':products?'Gross':'Value',render:r=>quantity?r.amount:money(r.amount)},
+      ...(products?[{key:'net',label:'Net',render:(r:ReportRow)=>money(r.net)}]:[])]}/>
       <Pager meta={result.meta} change={(reportPage,reportSize)=>set({reportPage,reportSize})}/></>}</Result>
   </Panel>;
 }
@@ -199,7 +203,7 @@ export function Reports({profit=false}: {profit?:boolean}) {
   const {range,filters}=usePeriod();
   const load=useSummary(range);
   const heading=profit?'Profit & loss':'Reports';
-  return <section><PageHeader title={heading} actions={load.data&&<PrintButton label="Print financial summary"/>}/>
+  return <section><PageHeader title={heading} actions={load.data&&<PrintButton label="Print or save as PDF"/>}/>
     {filters}
     <Result load={load}>{summary=><Document title={profit?heading:'Financial and cash flow summary'}>
       <p>{range.from||'First transaction'} to {range.to||'today'} · PKR</p><FinanceResults summary={summary} profit={profit}/>
@@ -209,7 +213,8 @@ export function Reports({profit=false}: {profit?:boolean}) {
       <Panel title="Operational records"><div className="report-links">
         {[
           ['/sales','Sales invoices'],['/sales/receipts','Invoice receipts'],['/customer-payments','General customer payments'],
-          ['/purchases','Purchase bills'],['/supplier-payments','Supplier payments'],['/finished-stock','Inventory and movements'],
+          ['/purchases','Purchase bills'],['/supplier-payments','Supplier payments'],['/sales-returns','Sales returns'],['/purchase-returns','Purchase returns'],
+          ['/customer-refunds','Customer refunds'],['/supplier-refunds','Supplier refunds'],['/damaged-stock','Damaged stock'],['/finished-stock','Inventory and movements'],
           ['/production','Production records'],['/expenses','Expense records'],['/accounts','Account statements'],
         ].map(([href,label])=><ActionLink key={href} to={href}>{label}<ArrowRight size={15}/></ActionLink>)}
       </div></Panel>

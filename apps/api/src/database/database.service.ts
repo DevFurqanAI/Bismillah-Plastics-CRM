@@ -4,6 +4,8 @@ import { readDatabaseUrl } from '../config/environment.js';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../generated/prisma/client.js';
 
+/// The newest migration in prisma/migrations; a test keeps the two in step.
+export const REQUIRED_MIGRATION = '20261227100000_cost_corrections';
 export type DatabaseStatus = 'not-configured' | 'ready' | 'unavailable';
 
 /// Per-statement and connection budgets.
@@ -65,6 +67,16 @@ export class DatabaseService implements OnModuleDestroy {
       // Never expose connection strings or database diagnostics in a public response.
       return 'unavailable';
     }
+  }
+
+  /// Whether the newest migration this build relies on has been applied.
+  async migrated(): Promise<boolean> {
+    if (!this.client) return false;
+    try {
+      const rows = await this.client.$queryRaw<unknown[]>`SELECT 1 FROM "_prisma_migrations"
+        WHERE migration_name = ${REQUIRED_MIGRATION} AND finished_at IS NOT NULL AND rolled_back_at IS NULL`;
+      return rows.length > 0;
+    } catch { return false; }
   }
 
   async onModuleDestroy(): Promise<void> {

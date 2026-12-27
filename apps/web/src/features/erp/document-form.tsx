@@ -116,14 +116,14 @@ export function IssueForm<T>({verb,saved,post,done}: {verb:string;saved:string;p
   </form></Panel>;
 }
 
-export function ReversalForm<T>({label,saved,post,done}: {label:string;saved:string;post:(input:object)=>Promise<T>;done:(r:T)=>void}) {
+export function ReversalForm<T>({label,note,saved,post,done}: {label:string;note?:string;saved:string;post:(input:object)=>Promise<T>;done:(r:T)=>void}) {
   const [date,setDate]=useState(todayKarachi);
   const [notes,setNotes]=useState('');
   const [open,setOpen]=useState(false);
   const state=useSave(post,result=>{setOpen(false);done(result);},true,saved);
   return <Panel><Button variant="secondary" onClick={()=>setOpen(true)}>{label}</Button>
     <ConfirmDialog title={label} open={open} busy={state.locked} onClose={()=>setOpen(false)}>
-      <p>Enter the effective date and a reason for the transaction history.</p>
+      <p>Enter the effective date and a reason for the transaction history.</p>{note&&<p>{note}</p>}
       <form onSubmit={event=>{event.preventDefault();void state.save(()=>({requestId:crypto.randomUUID(),date,notes}));}}>
         <fieldset className="form-grid" disabled={state.locked}><DateField value={date} onChange={setDate}/>
           <Notes label="Reason" value={notes} onChange={setNotes} required/></fieldset>

@@ -9,6 +9,7 @@ import '../../common/business_date.dart';
 import '../../common/money.dart';
 import '../../common/widgets/app_shell.dart';
 import '../../common/widgets/brand.dart';
+import '../../registers/register_models.dart';
 import '../../sales/sales_repository.dart';
 import '../../transactions/transaction_models.dart';
 import '../dashboard_models.dart';
@@ -132,7 +133,7 @@ class _DashboardBody extends ConsumerWidget {
                     context.push('/transactions/${TxKind.expense.wire}'),
               ),
               _StatTile(
-                label: 'Net profit',
+                label: 'Net profit estimate',
                 value: Money.formatCompact(financial.net),
                 icon: Icons.account_balance_wallet_outlined,
                 onTap: () => context.push('/profit-loss'),
@@ -149,15 +150,21 @@ class _DashboardBody extends ConsumerWidget {
 
           if (financial.profitUnavailable) ...[
             const SizedBox(height: 8),
-            const _Advisory(
-              'Profit cannot be calculated for this period because at least one '
-              'sold item has no recorded unit cost. Enter cost prices to see '
-              'gross and net profit.',
+            _Advisory(
+              financial.cogs == null
+                  ? 'Profit cannot be calculated for this period because at '
+                        'least one sold item has no recorded unit cost. Enter '
+                        'cost prices to see gross and net profit.'
+                  : 'Net profit cannot be calculated for this period because '
+                        'some damaged stock has no recorded cost.',
             ),
           ],
 
           const SizedBox(height: 24),
-          _SectionTitle('Balances', subtitle: 'As of now'),
+          _SectionTitle(
+            'Balances',
+            subtitle: 'At close of ${BusinessDate.display(summary.asOf)}',
+          ),
           _TileGrid(
             children: [
               _StatTile(
@@ -185,14 +192,14 @@ class _DashboardBody extends ConsumerWidget {
                 value: Money.formatCompact(positions.cash),
                 icon: Icons.payments_outlined,
                 onTap: () =>
-                    context.push('/ledgers/${LedgerScope.accounts.path}'),
+                    context.push('/registers/${RegisterKind.accounts.path}'),
               ),
               _StatTile(
                 label: 'Bank',
                 value: Money.formatCompact(positions.bank),
                 icon: Icons.account_balance_outlined,
                 onTap: () =>
-                    context.push('/ledgers/${LedgerScope.accounts.path}'),
+                    context.push('/registers/${RegisterKind.accounts.path}'),
               ),
             ],
           ),

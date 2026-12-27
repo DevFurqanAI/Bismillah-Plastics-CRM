@@ -33,13 +33,23 @@ class TransactionListScreen extends ConsumerWidget {
             onPressed: () => context.push('/registers/expense-categories'),
             child: const Text('Categories'),
           ),
+        for (final (parent, child, label) in const [
+          (TxKind.purchase, TxKind.purchaseReturn, 'Returns'),
+          (TxKind.supplierPayment, TxKind.supplierRefund, 'Refunds'),
+          (TxKind.customerPayment, TxKind.customerRefund, 'Refunds'),
+        ])
+          if (kind == parent)
+            TextButton(
+              onPressed: () => context.push('/transactions/${child.wire}'),
+              child: Text(label),
+            ),
         if (kind == TxKind.customerPayment)
           TextButton(
             onPressed: () => context.push('/invoices'),
             child: const Text('Invoices'),
           ),
       ],
-      floatingActionButton: canWrite
+      floatingActionButton: canWrite && !kind.isDerived
           ? FloatingActionButton.extended(
               onPressed: () async {
                 final saved = await Navigator.push<bool>(
@@ -76,6 +86,8 @@ class TransactionListScreen extends ConsumerWidget {
           emptyTitle: 'No ${kind.plural.toLowerCase()} yet',
           emptyMessage: query.search.isNotEmpty
               ? 'Nothing matches "${query.search}".'
+              : kind.isDerived
+              ? 'These are made from the ${kind.isReturn ? 'invoice or bill' : 'payment or credit'} they belong to.'
               : 'Record the first one with the button below.',
           onRefresh: () => ref.read(txListProvider(kind).notifier).refresh(),
           onLoadMore: () => ref.read(txListProvider(kind).notifier).loadMore(),
@@ -140,8 +152,12 @@ class _TransactionTile extends StatelessWidget {
         padding: const EdgeInsets.only(top: 2),
         child: Row(
           children: [
-            Text('${tx.reference_} · ${BusinessDate.display(tx.date)}'),
-            const Spacer(),
+            Expanded(
+              child: Text(
+                '${tx.reference_} · ${BusinessDate.display(tx.date)}',
+              ),
+            ),
+            const SizedBox(width: 8),
             StatusPill(tx.statusLabel, tone: toneForStatus(tx.statusLabel)),
           ],
         ),

@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:decimal/decimal.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/src/common/business_date.dart';
@@ -26,12 +29,7 @@ const _capturedSummary = {
     'cash': '53000.00',
     'bank': '0',
   },
-  'stock': {
-    'quantity': '188',
-    'tracked': 1,
-    'low': 0,
-    'valuation': '58374.00',
-  },
+  'stock': {'quantity': '188', 'tracked': 1, 'low': 0, 'valuation': '58374.00'},
   'lowStock': [],
   'trend': [
     {
@@ -65,7 +63,6 @@ void main() {
 
     test('distinguishes an unavailable figure from zero', () {
       expect(Money.parseNullable(null), isNull);
-      expect(Money.parseNullable(''), isNull);
       expect(Money.parseNullable('0'), Decimal.zero);
 
       expect(Money.format(null), 'Unavailable');
@@ -99,9 +96,18 @@ void main() {
       expect(Money.formatCompact(Money.parse('5200')), 'PKR 5,200.00');
     });
 
-    test('never throws on malformed input', () {
-      expect(Money.parse('not-a-number'), Decimal.zero);
-      expect(Money.parseNullable('not-a-number'), isNull);
+    test('agrees with the web on every shared example', () {
+      final shared = jsonDecode(
+        File('../../fixtures/money.json').readAsStringSync(),
+      ) as Map<String, dynamic>;
+      (shared['shown'] as Map<String, dynamic>).forEach((wire, shown) {
+        expect(Money.format(Money.parse(wire)), shown, reason: wire);
+      });
+      expect(Money.format(null), shared['unavailable']);
+      // These used to become zero (FIN-10).
+      for (final bad in shared['refused'] as List) {
+        expect(() => Money.parse(bad), throwsA(anything), reason: '"$bad"');
+      }
     });
   });
 
@@ -139,8 +145,14 @@ void main() {
       }
 
       expect(BusinessDate.rangeFor(DatePreset.today).from, today);
-      expect(BusinessDate.rangeFor(DatePreset.thisYear).from.endsWith('-01-01'), isTrue);
-      expect(BusinessDate.rangeFor(DatePreset.thisMonth).from.endsWith('-01'), isTrue);
+      expect(
+        BusinessDate.rangeFor(DatePreset.thisYear).from.endsWith('-01-01'),
+        isTrue,
+      );
+      expect(
+        BusinessDate.rangeFor(DatePreset.thisMonth).from.endsWith('-01'),
+        isTrue,
+      );
     });
   });
 
@@ -185,26 +197,39 @@ void main() {
     });
 
     test('detects a genuinely empty business for the empty state', () {
+      const nothing = {
+        'sales': '0',
+        'returns': '0',
+        'discounts': '0',
+        'purchases': '0',
+        'expenses': '0',
+      };
       final summary = DashboardSummary.fromJson({
-        'financial': {'sales': '0', 'purchases': '0'},
-        'positions': {'invoiceCount': 0, 'billCount': 0},
+        'asOf': '2026-12-27',
+        'financial': nothing,
+        'positions': {
+          'receivable': '0',
+          'payable': '0',
+          'customerCredits': '0',
+          'supplierAdvances': '0',
+          'cash': '0',
+          'bank': '0',
+          'invoiceCount': 0,
+          'billCount': 0,
+        },
         'stock': {'quantity': '0', 'tracked': 0, 'low': 0},
-        'lowStock': [],
-        'trend': [],
-        'expenses': [],
-        'cashFlow': [],
+        'lowStock': <Object>[],
+        'trend': <Object>[],
+        'expenses': <Object>[],
+        'cashFlow': <Object>[],
       });
 
       expect(summary.isEmpty, isTrue);
     });
 
-    test('survives missing sections rather than throwing', () {
-      final summary = DashboardSummary.fromJson(const {});
-
-      expect(summary.financial.sales, Decimal.zero);
-      expect(summary.financial.net, isNull);
-      expect(summary.lowStock, isEmpty);
-      expect(summary.trend, isEmpty);
+    test('refuses a summary with missing figures', () {
+      // A dashboard of invented zeroes reads as a business with no money.
+      expect(() => DashboardSummary.fromJson(const {}), throwsA(anything));
     });
   });
 }

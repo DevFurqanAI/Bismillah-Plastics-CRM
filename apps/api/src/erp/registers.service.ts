@@ -4,7 +4,7 @@ import { Prisma } from '../generated/prisma/client.js';
 import { DatabaseService } from '../database/database.service.js';
 import { paginated, paginationOffset, single, type Pagination } from '../common/pagination/pagination.js';
 import { literalSearch } from '../masters/master.schemas.js';
-import { conflict, day, found, lockPosting, post, type Tx } from './posting.js';
+import { conflict, day, found, lockPosting, post, requireActor, settingsDefault, type Tx } from './posting.js';
 import { accountSchema, accountUpdate, employeeSchema, employeeUpdate, categorySchema, categoryUpdate, type MasterQuery, text } from './erp.schemas.js';
 import { hashPassword, assertNewPassword } from '../auth/password.js';
 
@@ -21,13 +21,20 @@ export const newUserSchema = z.strictObject({
 export const resetPasswordSchema = z.strictObject({password: passwordField});
 export const userStatusSchema = z.strictObject({role: z.enum(['SUPER_ADMIN','OWNER']), isActive: z.boolean()});
 export type Register = 'accounts' | 'employees' | 'expense-categories';
-const settingsDefault = {id: 1, name: 'Bismillah Plastics', phone: '', email: '', address: '', invoiceFooter: '', revision: 0};
-const userFields = {id: true, displayName: true, email: true, role: true, isActive: true, createdAt: true, updatedAt: true};
+const userFields = {id: true, displayName: true, email: true, role: true, isActive: true, mustChangePassword: true, createdAt: true, updatedAt: true};
 const registerWhere = (q: MasterQuery) => ({
   ...(q.status === 'all' ? {} : {isActive: q.status === 'active'}),
   ...(q.search ? {name: {contains: literalSearch(q.search), mode: 'insensitive' as const}} : {}),
 });
 const registerArgs = (q: MasterQuery) => ({where: registerWhere(q), orderBy: [{name: 'asc' as const}, {id: 'asc' as const}], ...paginationOffset(q)});
+
+/// One account with its balance, exactly as the register lists it.
+async function readAccount(tx: Pick<Tx, 'paymentAccount' | '$queryRaw'>, id: string) {
+  const account = found(await tx.paymentAccount.findUnique({where: {id}}));
+  const [{balance}] = await tx.$queryRaw<{balance: string}[]>`
+    SELECT coalesce(sum(amount), 0)::text AS balance FROM account_entries WHERE account_id = ${id}::uuid`;
+  return {...account, balance};
+}
 
 @Injectable()
 export class RegistersService {
@@ -53,20 +60,21 @@ export class RegistersService {
 
   async get(register: Register, id: string) {
     const db = this.db();
-    if (register === 'accounts') return single(found(await db.paymentAccount.findUnique({where: {id}})));
+    if (register === 'accounts') return single(await readAccount(db, id));
     if (register === 'employees') return single(found(await db.employee.findUnique({where: {id}})));
     return single(found(await db.expenseCategory.findUnique({where: {id}})));
   }
 
   createAccount(input: z.output<typeof accountSchema>, actorId: string) {
-    return post(this.db(), 'ACCOUNT_CREATE', actorId, input, async tx => {
+    return post(this.db(), 'ACCOUNT_CREATE', actorId, 'erp.write', input, async tx => {
       const {requestId, openingDate, ...data} = input;
       return (await tx.paymentAccount.create({data: {...data, openingDate: day(openingDate), actorId}})).id;
-    }, (tx, id) => tx.paymentAccount.findUniqueOrThrow({where: {id}}));
+    }, readAccount);
   }
 
   async createEmployee(input: z.output<typeof employeeSchema>, actorId: string) {
     return this.db().$transaction(async tx => {
+      await requireActor(tx, actorId, 'erp.write');
       const row = await tx.employee.create({data: {...input, joiningDate: day(input.joiningDate)}});
       await tx.businessAudit.create({data: {actorId, subjectId: row.id, action: 'EMPLOYEE_CREATE'}});
       return single(row);
@@ -75,6 +83,7 @@ export class RegistersService {
 
   async createCategory(input: z.output<typeof categorySchema>, actorId: string) {
     return this.db().$transaction(async tx => {
+      await requireActor(tx, actorId, 'erp.write');
       const row = await tx.expenseCategory.create({data: input});
       await tx.businessAudit.create({data: {actorId, subjectId: row.id, action: 'CATEGORY_CREATE'}});
       return single(row);
@@ -84,16 +93,18 @@ export class RegistersService {
   async updateAccount(id: string, {revision, ...input}: z.output<typeof accountUpdate>, actorId: string) {
     return this.db().$transaction(async tx => {
       await lockPosting(tx);
+      await requireActor(tx, actorId, 'erp.write');
       const result = await tx.paymentAccount.updateMany({where: {id, revision}, data: {...input, revision: {increment: 1}}});
       if (!result.count) conflict('STALE_RECORD', 'Reload the account before editing.');
       await tx.businessAudit.create({data: {actorId, subjectId: id, action: 'ACCOUNT_UPDATE'}});
-      return single(await tx.paymentAccount.findUniqueOrThrow({where: {id}}));
+      return single(await readAccount(tx, id));
     });
   }
 
   async updateEmployee(id: string, {revision, ...input}: z.output<typeof employeeUpdate>, actorId: string) {
     return this.db().$transaction(async tx => {
       await lockPosting(tx);
+      await requireActor(tx, actorId, 'erp.write');
       const joiningDate = day(input.joiningDate);
       const earlierProduction = await tx.businessTransaction.findFirst({where: {employeeId: id, kind: 'PRODUCTION', date: {lt: joiningDate}}});
       if (earlierProduction) conflict('EMPLOYEE_DATE', 'Joining date cannot follow existing employee production.');
@@ -107,6 +118,7 @@ export class RegistersService {
   async updateCategory(id: string, {revision, ...input}: z.output<typeof categoryUpdate>, actorId: string) {
     return this.db().$transaction(async tx => {
       await lockPosting(tx);
+      await requireActor(tx, actorId, 'erp.write');
       const result = await tx.expenseCategory.updateMany({where: {id, revision}, data: {...input, revision: {increment: 1}}});
       if (!result.count) conflict('STALE_RECORD', 'Reload the category before editing.');
       await tx.businessAudit.create({data: {actorId, subjectId: id, action: 'CATEGORY_UPDATE'}});
@@ -118,6 +130,7 @@ export class RegistersService {
   async saveSettings({revision, ...input}: z.output<typeof settingsSchema>, actorId: string) {
     return this.db().$transaction(async tx => {
       await lockPosting(tx);
+      await requireActor(tx, actorId, 'erp.write');
       const prior = await tx.businessSettings.findUnique({where: {id: 1}});
       if ((prior?.revision ?? 0) !== revision) conflict('STALE_RECORD', 'Reload settings before editing.');
       const row = prior ? await tx.businessSettings.update({where: {id: 1}, data: {...input, revision: {increment: 1}}})
@@ -145,7 +158,7 @@ export class RegistersService {
     EMPLOYEE_CREATE: 'employee', EMPLOYEE_UPDATE: 'employee',
     CATEGORY_CREATE: 'category', CATEGORY_UPDATE: 'category',
     ACCOUNT_UPDATE: 'account',
-    PURCHASE_DRAFT_CANCEL: 'transaction',
+    PURCHASE_DRAFT_CANCEL: 'transaction', ALLOCATION_CREATE: 'transaction', ALLOCATION_RELEASE: 'transaction', DAMAGE_COST_CORRECTION: 'transaction',
     BUSINESS_SETTINGS_UPDATE: 'settings',
   };
 
@@ -206,7 +219,9 @@ export class RegistersService {
   async createUser({password, ...input}: z.output<typeof newUserSchema>, actorId: string) {
     const passwordHash = await hashPassword(password);
     return this.db().$transaction(async tx => {
-      const row = await tx.appUser.create({data: {...input, passwordHash}, select: userFields});
+      await lockPosting(tx);
+      await this.authorise(tx, actorId);
+      const row = await tx.appUser.create({data: {...input, passwordHash, mustChangePassword: true}, select: userFields});
       await tx.businessAudit.create({data: {actorId, subjectId: row.id, action: 'USER_CREATE'}});
       return single(row);
     });
@@ -215,13 +230,14 @@ export class RegistersService {
   /// Re-checks that the caller is still an active Super Admin inside the
   /// transaction, because a role can be revoked between the guard and the
   /// write. Shared by every administrative account change.
-  private async authorise(tx: Tx, id: string, actorId: string) {
+  private async authorise(tx: Tx, actorId: string, id?: string) {
     const actor = found(await tx.appUser.findUnique({where: {id: actorId}, select: userFields}));
     if (!actor.isActive || actor.role !== 'SUPER_ADMIN') conflict('ACCESS_CHANGED', 'Your administration access changed.');
-    found(await tx.appUser.findUnique({where: {id}, select: userFields}));
+    if (id) found(await tx.appUser.findUnique({where: {id}, select: userFields}));
   }
 
-  /// Sets a temporary password for another account.
+  /// Sets a temporary password for another account. It opens nothing but the
+  /// change-password step, so it cannot become the permanent one unnoticed.
   ///
   /// Refused on your own account on purpose: changing your own password goes
   /// through Account security, which demands the current password *and* a
@@ -234,8 +250,8 @@ export class RegistersService {
     const passwordHash = await hashPassword(input.password);
     return this.db().$transaction(async tx => {
       await lockPosting(tx);
-      await this.authorise(tx, id, actorId);
-      const row = await tx.appUser.update({where: {id}, data: {passwordHash}, select: userFields});
+      await this.authorise(tx, actorId, id);
+      const row = await tx.appUser.update({where: {id}, data: {passwordHash, mustChangePassword: true}, select: userFields});
       await tx.authSession.deleteMany({where: {userId: id}});
       await tx.mfaChallenge.deleteMany({where: {userId: id}});
       await tx.businessAudit.create({data: {actorId, subjectId: id, action: 'USER_PASSWORD_RESET'}});
@@ -253,7 +269,7 @@ export class RegistersService {
     if (id === actorId) conflict('SELF_CHANGE', 'Replace your own authenticator from Account security using a recovery code.');
     return this.db().$transaction(async tx => {
       await lockPosting(tx);
-      await this.authorise(tx, id, actorId);
+      await this.authorise(tx, actorId, id);
       const row = await tx.appUser.update({where: {id}, data: {mfaSecret: null, mfaLastStep: null}, select: userFields});
       await tx.recoveryCode.deleteMany({where: {userId: id}});
       await tx.authSession.deleteMany({where: {userId: id}});
@@ -267,7 +283,7 @@ export class RegistersService {
     if (id === actorId) conflict('SELF_CHANGE', 'Ask another Super Admin to change your role or status.');
     return this.db().$transaction(async tx => {
       await lockPosting(tx);
-      await this.authorise(tx, id, actorId);
+      await this.authorise(tx, actorId, id);
       const row = await tx.appUser.update({where: {id}, data: input, select: userFields});
       await tx.authSession.deleteMany({where: {userId: id}});
       await tx.mfaChallenge.deleteMany({where: {userId: id}});

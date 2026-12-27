@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { ApiError } from '../common/http/api-error.js';
 import { formatMoney, parseMoney } from '../common/utils/money.js';
+import { hasPermissions, type Permission } from '../auth/access-policy.js';
 import type { Prisma, PrismaClient } from '../generated/prisma/client.js';
 
 export type Tx = Prisma.TransactionClient;
@@ -32,13 +33,57 @@ export async function lockPosting(tx: Tx) {
   await tx.$queryRaw`SELECT pg_advisory_xact_lock(80364001)::text`;
 }
 
+/// Confirms the caller may still do this, after any wait for the lock.
+///
+/// The guard checked when the request arrived, but a posting can then queue
+/// behind others for seconds, and the account may be deactivated or lose its
+/// role meanwhile. The policy: a write is decided by the caller's access at the
+/// moment it runs. The row is share-locked, so an access change either lands
+/// first and stops the write, or waits for it to finish.
+export async function requireActor(tx: Tx, actorId: string, permission: Permission) {
+  const [actor] = await tx.$queryRaw<{role: string; is_active: boolean; must_change_password: boolean}[]>`
+    SELECT role::text, is_active, must_change_password FROM app_users WHERE id = ${actorId}::uuid FOR SHARE`;
+  if (!actor?.is_active || actor.must_change_password || !hasPermissions(actor.role, [permission])) {
+    throw new ApiError('ACCESS_CHANGED', 'Your access changed before this could be saved. Sign in again.', 403);
+  }
+}
+
+/// The state every client should act on, derived in one place.
+///
+/// `state` alone is not enough: a reversal is a separate linked row, so both a
+/// reversed document and its reversal still read POSTED.
+export function documentStatus(row: {state: string; reversesId: string | null; reversal: unknown}, total: bigint, paid: bigint) {
+  const live = row.state === 'POSTED' && !row.reversesId && !row.reversal;
+  const outstanding = live ? total - paid : 0n;
+  return {
+    effectiveStatus: row.state === 'DRAFT' ? 'DRAFT' : row.state === 'CANCELLED' ? 'CANCELLED'
+      : row.reversesId ? 'REVERSAL' : row.reversal ? 'REVERSED'
+      : outstanding <= 0n ? 'PAID' : paid > 0n ? 'PARTIALLY_PAID' : 'UNPAID',
+    outstanding: formatMoney(outstanding),
+    acceptsPayment: outstanding > 0n,
+    reversible: row.state !== 'CANCELLED' && !row.reversesId && !row.reversal && paid === 0n,
+  } as const;
+}
+
+export const settingsDefault = {id: 1, name: 'Bismillah Plastics', phone: '', email: '', address: '', invoiceFooter: '', revision: 0};
+type Party = {name: string; address: string; city: string; phone: string; email: string};
+/// The business and party details to keep with a document from the moment it is
+/// posted, so that a reprint years later still shows what was issued. Documents
+/// from before this existed have none, and none is made up for them.
+export async function issuedAs(tx: Pick<Tx, 'businessSettings'>, party?: Party | null) {
+  const {name, address, phone, email, invoiceFooter} = await tx.businessSettings.findUnique({where: {id: 1}}) ?? settingsDefault;
+  return {business: {name, address, phone, email, footer: invoiceFooter},
+    party: party ? {name: party.name, address: party.address, city: party.city, phone: party.phone, email: party.email} : null};
+}
+
 export async function post<T>(
-  db: PrismaClient, action: string, actorId: string, input: {requestId: string},
+  db: PrismaClient, action: string, actorId: string, permission: Permission, input: {requestId: string},
   create: (tx: Tx) => Promise<string>, read: (tx: Tx, id: string) => Promise<T>,
 ) {
   const fingerprint = createHash('sha256').update(JSON.stringify([action, input])).digest('hex');
   return db.$transaction(async tx => {
     await lockPosting(tx);
+    await requireActor(tx, actorId, permission);
     const prior = await tx.erpRequest.findUnique({where: {id: input.requestId}});
     if (prior) {
       if (prior.actorId !== actorId || prior.fingerprint !== fingerprint) {
@@ -47,7 +92,7 @@ export async function post<T>(
       return {data: await read(tx, prior.resultId)};
     }
     const resultId = await create(tx);
-    await tx.erpRequest.create({data: {id: input.requestId, actorId, fingerprint, resultId}});
+    await tx.erpRequest.create({data: {id: input.requestId, actorId, fingerprint, resultId, action: action.split(':')[0]}});
     return {data: await read(tx, resultId)};
   }, {timeout: POSTING_TIMEOUT_MS, maxWait: 10000});
 }

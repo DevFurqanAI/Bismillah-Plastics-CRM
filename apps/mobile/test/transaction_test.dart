@@ -1,5 +1,6 @@
 import 'package:decimal/decimal.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mobile/src/api/api_exception.dart';
 import 'package:mobile/src/transactions/transaction_models.dart';
 
 /// Shaped after a real GET /erp/transactions/:id response for a purchase bill.
@@ -51,7 +52,11 @@ void main() {
       expect(TxKind.purchase.needsAccount, isFalse);
 
       // Inventory kinds move stock, so they take no payment account.
-      for (final kind in [TxKind.production, TxKind.adjustment, TxKind.damage]) {
+      for (final kind in [
+        TxKind.production,
+        TxKind.adjustment,
+        TxKind.damage,
+      ]) {
         expect(kind.isInventory, isTrue, reason: kind.name);
         expect(kind.needsAccount, isFalse, reason: kind.name);
       }
@@ -78,12 +83,14 @@ void main() {
     test('reports payment progress for a posted bill', () {
       expect(Transaction.fromJson(bill()).statusLabel, 'Partially paid');
       expect(
-        Transaction.fromJson(bill(status: 'PAID', outstanding: '0')).statusLabel,
+        Transaction.fromJson(bill(status: 'PAID', outstanding: '0'))
+            .statusLabel,
         'Paid',
       );
       // "Received" means the bill is posted but nothing has been paid yet.
       expect(
-        Transaction.fromJson(bill(status: 'UNPAID', outstanding: '51')).statusLabel,
+        Transaction.fromJson(bill(status: 'UNPAID', outstanding: '51'))
+            .statusLabel,
         'Received',
       );
     });
@@ -130,8 +137,20 @@ void main() {
       final tx = Transaction.fromJson(
         bill(
           payments: [
-            {'id': 'p1', 'number': 3, 'amount': '11.00', 'date': '2026-12-26', 'reversesId': null},
-            {'id': 'p2', 'number': 4, 'amount': '11.00', 'date': '2026-12-26', 'reversesId': 'p1'},
+            {
+              'id': 'p1',
+              'number': 3,
+              'amount': '11.00',
+              'date': '2026-12-26',
+              'reversesId': null,
+            },
+            {
+              'id': 'p2',
+              'number': 4,
+              'amount': '11.00',
+              'date': '2026-12-26',
+              'reversesId': 'p1',
+            },
           ],
         ),
       );
@@ -147,12 +166,13 @@ void main() {
       expect(tx.payments.last.isReversal, isTrue);
     });
 
-    test('survives a sparse payload', () {
-      final tx = Transaction.fromJson(const {'id': 'x', 'kind': 'EXPENSE'});
-      expect(tx.lines, isEmpty);
-      expect(tx.payments, isEmpty);
-      expect(tx.amount, Decimal.zero);
-      expect(tx.outstanding, isNull);
+    test('refuses a payload with no amount rather than showing zero', () {
+      // This used to expect Decimal.zero, which is finding FIN-10: a record the
+      // app could not read appeared as a real transaction worth nothing.
+      expect(
+        () => Transaction.fromJson(const {'id': 'x', 'kind': 'EXPENSE'}),
+        throwsA(isA<ApiException>()),
+      );
     });
   });
 }

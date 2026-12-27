@@ -29,4 +29,10 @@ export function draftPayload(kind:MasterKind,d:Draft){
  return kind==='products'?{...base,size:d.size.trim(),sellingPrice:d.sellingPrice,costPrice:d.costPrice||null,lowStockThreshold:d.lowStockThreshold ? Number(d.lowStockThreshold) : null}:{...base,contactName:d.contactName.trim(),phone:d.phone.trim(),email:d.email.trim(),address:d.address.trim(),city:d.city.trim()};
 }
 export function queryString(q:ListQuery){return new URLSearchParams({search:q.search,status:q.status,sort:q.sort,direction:q.direction,page:String(q.page),pageSize:String(q.pageSize)}).toString();}
-export function formatPkr(value:string){const [whole,fraction='']=value.split('.');return `PKR ${whole.replace(/\B(?=(\d{3})+(?!\d))/g,',')}.${fraction.padEnd(2,'0')}`;}
+/// Exact decimal text in, grouped text out. Anything else is not a figure, and
+/// must never read as one. Checked with the mobile app by fixtures/money.json.
+export function formatPkr(value:string){
+ if(!/^-?\d+(?:\.\d{1,2})?$/.test(value))return 'Unavailable';
+ const [whole,fraction='']=value.split('.');
+ return `PKR ${whole.replace(/\B(?=(\d{3})+(?!\d))/g,',')}.${fraction.padEnd(2,'0')}`;
+}

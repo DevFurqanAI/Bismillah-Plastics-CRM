@@ -1,34 +1,19 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '../generated/prisma/client.js';
 import { DatabaseService } from '../database/database.service.js';
+import { businessDateAt } from '../common/utils/business-date.js';
 import { formatMoney, parseMoney } from '../common/utils/money.js';
 import { paginated, paginationOffset, single } from '../common/pagination/pagination.js';
-import { literalSearch } from '../masters/master.schemas.js';
-import { active, checkAccount, conflict, day, found, lockedProduct, moveStock, paymentAccount, post, totals, type Tx } from './posting.js';
-import type { LedgerQuery, Listing, PostingInput, ReversalInput, TransactionInput } from './erp.schemas.js';
+import { documentNumber, literalSearch } from '../masters/master.schemas.js';
+import { active, checkAccount, conflict, day, found, issuedAs, lockedProduct, moveStock, paymentAccount, post, totals, type Tx } from './posting.js';
+import { allocate, billSettled, creditsAt, documentsAt, loadTransaction, moneyOf, readTransaction, refund, release, transactionDetail as detail, viewTransaction, type Scope } from './settlement.js';
+import type { AllocationInput, LedgerQuery, Listing, OpenItemsQuery, PostingInput, ReleaseInput, ReversalInput, TransactionInput, CostCorrectionInput } from './erp.schemas.js';
 
-const detail = {
-  lines: {orderBy: {productName: 'asc' as const}},
-  category: {select: {name: true}}, employee: {select: {name: true}},
-  incoming: {select: {name: true}}, outgoing: {select: {name: true}},
-  payments: {where: {state: 'POSTED' as const}, select: {id: true, number: true, amount: true, reversesId: true, date: true}},
-  reversal: {select: {id: true, number: true}},
-};
-const moneyOf = (amount: Prisma.Decimal) => parseMoney(amount.toFixed(2));
-type Billable = {kind: string; amount: Prisma.Decimal; payments: {amount: Prisma.Decimal; reversesId: string | null}[]};
-function withOutstanding<T extends Billable>(row: T) {
-  if (row.kind !== 'PURCHASE') return {...row, outstanding: null, status: null};
-  const paid = row.payments.reduce((sum, p) => sum + moneyOf(p.amount) * (p.reversesId ? -1n : 1n), 0n);
-  const balance = moneyOf(row.amount) - paid;
-  const status = balance <= 0n ? 'PAID' : paid > 0n ? 'PARTIALLY_PAID' : 'UNPAID';
-  return {...row, outstanding: formatMoney(balance), status};
-}
-const readTransaction = async (tx: Tx, id: string) => withOutstanding(await tx.businessTransaction.findUniqueOrThrow({where: {id}, include: detail}));
 const dateRange = (q: {from?: string; to?: string}) => ({gte: q.from ? day(q.from) : undefined, lte: q.to ? day(q.to) : undefined});
 
 async function supplierPayment(tx: Tx, input: {
   supplierId: string; partyName: string; amount: string; outgoingId: string;
-  billId?: string; actorId: string; date: Date; notes: string; reference: string;
+  billId?: string; actorId: string; date: Date; notes: string; reference: string; issuedAs: Awaited<ReturnType<typeof issuedAs>>;
 }) {
   await paymentAccount(tx, input.outgoingId, input.date);
   if (input.billId) {
@@ -37,8 +22,7 @@ async function supplierPayment(tx: Tx, input: {
         bill.reversal || bill.state !== 'POSTED' || input.date < bill.date) {
       conflict('INVALID_BILL', 'Choose a posted purchase bill for this supplier and check the payment date.');
     }
-    const paid = bill.payments.reduce((sum, p) => sum + moneyOf(p.amount) * (p.reversesId ? -1n : 1n), 0n);
-    if (paid + parseMoney(input.amount) > moneyOf(bill.amount)) conflict('OVERPAYMENT', 'Payment exceeds the bill balance.');
+    if (billSettled(bill) + parseMoney(input.amount) > moneyOf(bill.amount)) conflict('OVERPAYMENT', 'Payment exceeds the bill balance.');
   }
   const payment = await tx.businessTransaction.create({data: {...input, kind: 'SUPPLIER_PAYMENT', postedAt: new Date(), postedBy: input.actorId}});
   await checkAccount(tx, input.outgoingId);
@@ -51,11 +35,12 @@ async function receive(tx: Tx, id: string, input: {paid: string; accountId?: str
     return conflict('INVALID_STATE', 'Only a draft purchase bill can be received.');
   }
   const supplier = active(found(await tx.supplier.findUnique({where: {id: bill.supplierId}})));
+  const issued = await issuedAs(tx, supplier);
   for (const item of [...bill.lines].sort((a, b) => a.productId.localeCompare(b.productId))) {
     await moveStock(tx, {productId: item.productId, quantity: item.quantity, date: bill.date, kind: 'PURCHASE', transactionId: id, actorId});
   }
-  await tx.businessTransaction.update({where: {id}, data: {state: 'POSTED', postedAt: new Date(), postedBy: actorId}});
-  if (input.accountId) await supplierPayment(tx, {supplierId: supplier.id, partyName: bill.partyName, date: bill.date, amount: input.paid,
+  await tx.businessTransaction.update({where: {id}, data: {state: 'POSTED', postedAt: new Date(), postedBy: actorId, partyName: supplier.name, issuedAs: issued}});
+  if (input.accountId) await supplierPayment(tx, {supplierId: supplier.id, partyName: supplier.name, issuedAs: issued, date: bill.date, amount: input.paid,
     outgoingId: input.accountId, billId: id, notes: 'Paid when received', reference: bill.reference, actorId});
 }
 
@@ -64,7 +49,34 @@ export class ErpService {
   constructor(private readonly database: DatabaseService) {}
   private db() { return this.database.requireClient(); }
 
+  /// Bills by whether anything is still owed. Payments are linked rows, so the
+  /// comparison needs SQL. Every matching id is loaded, which is fine for the
+  /// thousands of bills this business can have; move the whole list query to
+  /// SQL if it ever reaches the 32,767 parameters PostgreSQL allows.
+  private async billsWhere(open: boolean) {
+    const rows = await this.db().$queryRaw<{id: string}[]>`
+      SELECT id FROM (${documentsAt('9999-12-31')}) d WHERE kind = 'PURCHASE' AND (remaining > 0) = ${open}`;
+    return rows.map(row => row.id);
+  }
+
+  /// What became of a submission whose reply never arrived.
+  ///
+  /// `committed: false` means only "not yet": the original may still be on its
+  /// way. Resubmitting the same body with the same requestId is always safe and
+  /// settles it. Another account's request is reported as not committed.
+  async request(id: string, actorId: string) {
+    const row = await this.db().erpRequest.findFirst({where: {id, actorId}});
+    return single({requestId: id, committed: row !== null, action: row?.action ?? null, resultId: row?.resultId ?? null, committedAt: row?.createdAt ?? null});
+  }
+
   async list(q: Listing) {
+    const number = documentNumber(q.search);
+    const status: Prisma.BusinessTransactionWhereInput = q.status === undefined ? {}
+      : q.status === 'DRAFT' || q.status === 'CANCELLED' ? {state: q.status}
+      : q.status === 'REVERSAL' ? {reversesId: {not: null}}
+      : q.status === 'REVERSED' ? {reversal: {isNot: null}}
+      : q.status === 'POSTED' ? {state: 'POSTED', reversesId: null, reversal: null}
+      : {id: {in: await this.billsWhere(q.status === 'OPEN')}};
     const where: Prisma.BusinessTransactionWhereInput = {
       kind: q.kind, date: dateRange(q),
       amount: q.minAmount||q.maxAmount ? {gte:q.minAmount,lte:q.maxAmount} : undefined,
@@ -72,7 +84,9 @@ export class ErpService {
       ...(q.productId ? {lines: {some: {productId: q.productId}}} : {}),
       AND: [
         q.partyId ? {OR: [{supplierId: q.partyId}, {customerId: q.partyId}]} : {},
-        q.search ? {OR: ['reference','partyName','notes'].map(key => ({[key]: {contains: literalSearch(q.search), mode: 'insensitive'}}))} : {},
+        status,
+        q.search ? {OR: [...['reference','partyName','notes'].map(key => ({[key]: {contains: literalSearch(q.search), mode: 'insensitive'}})),
+          ...(number ? [{number}] : [])]} : {},
       ],
     };
     const db = this.db();
@@ -80,17 +94,17 @@ export class ErpService {
       db.businessTransaction.findMany({where, include: detail, orderBy: [{[q.sort]:q.direction}, {number: 'desc'}], ...paginationOffset(q)}),
       db.businessTransaction.count({where}),
     ], {isolationLevel: 'RepeatableRead'});
-    return paginated(data.map(withOutstanding), q, total);
+    return paginated(data.map(viewTransaction), q, total);
   }
 
   async get(id: string) {
-    return single(withOutstanding(found(await this.db().businessTransaction.findUnique({where: {id}, include: detail}))));
+    return single(viewTransaction(await loadTransaction(this.db(), id)));
   }
 
   create(input: TransactionInput, actorId: string) {
-    return post(this.db(), 'BUSINESS_CREATE', actorId, input, async tx => {
+    return post(this.db(), 'BUSINESS_CREATE', actorId, 'erp.write', input, async tx => {
       const base = {date: day(input.date), notes: input.notes, reference: input.reference, actorId};
-      const stamp = {postedAt: new Date(), postedBy: actorId};
+      const stamp = {postedAt: new Date(), postedBy: actorId, issuedAs: await issuedAs(tx)};
       const kind = input.kind;
       if (kind === 'PURCHASE') {
         const supplier = active(found(await tx.supplier.findUnique({where: {id: input.supplierId}})));
@@ -113,33 +127,45 @@ export class ErpService {
         }
         const quantity = kind === 'DAMAGE' ? -input.quantity : input.quantity;
         const record = await tx.businessTransaction.create({data: {...base, ...stamp, kind, employeeId,
-          lines: {create: {productId: product.id, productName: product.name, quantity, rate: '0', total: '0'}}}});
+          lines: {create: {productId: product.id, productName: product.name, quantity, rate: '0', total: '0',
+            // Fixed here, so a later change of cost cannot rewrite a past loss.
+            // Production is not costed: finished goods enter at standard cost.
+            unitCost: kind === 'PRODUCTION' ? null : product.costPrice}}}});
         await moveStock(tx, {date: base.date, notes: base.notes, actorId, productId: product.id, kind, quantity, transactionId: record.id});
         return record.id;
       }
       if (kind === 'SUPPLIER_PAYMENT') {
         const supplier = found(await tx.supplier.findUnique({where: {id: input.supplierId}}));
-        return (await supplierPayment(tx, {...base, supplierId: supplier.id, partyName: supplier.name, billId: input.billId,
+        return (await supplierPayment(tx, {...base, issuedAs: await issuedAs(tx, supplier), supplierId: supplier.id, partyName: supplier.name, billId: input.billId,
           amount: input.amount, outgoingId: input.accountId})).id;
       }
-      if (kind === 'CUSTOMER_OPENING' || kind === 'SUPPLIER_OPENING') {
-        const party = 'customerId' in input
-          ? {customerId: input.customerId, partyName: found(await tx.customer.findUnique({where: {id: input.customerId}})).name}
-          : {supplierId: input.supplierId, partyName: found(await tx.supplier.findUnique({where: {id: input.supplierId}})).name};
-        if (await tx.businessTransaction.findFirst({where: {kind, reversesId: null, ...('customerId' in party
-          ? {customerId: party.customerId} : {supplierId: party.supplierId})}})) {
-          conflict('OPENING_EXISTS', 'An opening balance has already been recorded for this party.');
+      if (kind === 'CUSTOMER_OPENING' || kind === 'SUPPLIER_OPENING' || kind === 'CUSTOMER_OPENING_CREDIT' || kind === 'SUPPLIER_OPENING_ADVANCE') {
+        const party = 'customerId' in input ? {customerId: input.customerId} : {supplierId: input.supplierId};
+        const record = found('customerId' in input ? await tx.customer.findUnique({where: {id: input.customerId}}) : await tx.supplier.findUnique({where: {id: input.supplierId}}));
+        // One opening position per party, whichever way it points.
+        if (await tx.businessTransaction.findFirst({where: {...party, reversesId: null, reversal: null,
+          kind: {in: ['CUSTOMER_OPENING','CUSTOMER_OPENING_CREDIT','SUPPLIER_OPENING','SUPPLIER_OPENING_ADVANCE']}}})) {
+          conflict('OPENING_EXISTS', 'An opening balance has already been recorded for this party. Reverse it before recording another.');
         }
-        return (await tx.businessTransaction.create({data: {...base, ...stamp, kind, ...party, amount: input.amount}})).id;
+        return (await tx.businessTransaction.create({data: {...base, ...stamp, kind, ...party, partyName: record.name, amount: input.amount, issuedAs: await issuedAs(tx, record)}})).id;
       }
 
       await paymentAccount(tx, input.accountId, base.date);
-      const incoming = kind === 'CUSTOMER_PAYMENT' || kind === 'CONTRIBUTION';
+      if (kind === 'CUSTOMER_REFUND' || kind === 'SUPPLIER_REFUND') {
+        const source = await loadTransaction(tx, input.sourceId);
+        const party = source.customerId ? await tx.customer.findUnique({where: {id: source.customerId}})
+          : source.supplierId ? await tx.supplier.findUnique({where: {id: source.supplierId}}) : null;
+        const {id} = await refund(tx, {...base, sourceId: input.sourceId, amount: input.amount, accountId: input.accountId, issuedAs: await issuedAs(tx, party)},
+          kind === 'CUSTOMER_REFUND' ? 'customers' : 'suppliers');
+        if (kind === 'CUSTOMER_REFUND') await checkAccount(tx, input.accountId);
+        return id;
+      }
+      const incoming = kind === 'CUSTOMER_PAYMENT' || kind === 'CONTRIBUTION' || (kind === 'ACCOUNT_OPENING_CORRECTION' && input.direction === 'INCREASE');
       const incomingId = kind === 'TRANSFER' ? input.destinationId : incoming ? input.accountId : undefined;
       const outgoingId = incoming ? undefined : input.accountId;
       if (kind === 'TRANSFER') await paymentAccount(tx, input.destinationId, base.date);
-      const party = kind === 'CUSTOMER_PAYMENT'
-        ? {customerId: input.customerId, partyName: found(await tx.customer.findUnique({where: {id: input.customerId}})).name} : {};
+      const customer = kind === 'CUSTOMER_PAYMENT' ? found(await tx.customer.findUnique({where: {id: input.customerId}})) : undefined;
+      const party = customer ? {customerId: customer.id, partyName: customer.name, issuedAs: await issuedAs(tx, customer)} : {};
       const categoryId = kind === 'EXPENSE'
         ? active(found(await tx.expenseCategory.findUnique({where: {id: input.categoryId}}))).id : undefined;
       const result = await tx.businessTransaction.create({data: {...base, ...stamp, ...party, kind, amount: input.amount,
@@ -149,8 +175,62 @@ export class ErpService {
     }, readTransaction);
   }
 
+  /// Allocation is bookkeeping done today about documents already posted, so it
+  /// is always dated today and cannot disturb an earlier period.
+  allocate(input: AllocationInput, actorId: string) {
+    return post(this.db(), 'ALLOCATION_CREATE', actorId, 'erp.write', input, async tx => {
+      await allocate(tx, input.sourceId, input.items, day(businessDateAt(new Date())), actorId);
+      await tx.businessAudit.create({data: {actorId, subjectId: input.sourceId, action: 'ALLOCATION_CREATE'}});
+      return input.sourceId;
+    }, readTransaction);
+  }
+
+  release(id: string, input: ReleaseInput, actorId: string) {
+    return post(this.db(), 'ALLOCATION_RELEASE:' + id, actorId, 'erp.write', input, async tx => {
+      const row = found(await tx.paymentAllocation.findUnique({where: {id}}));
+      if (row.releasedOn) conflict('INVALID_STATE', 'This allocation has already been removed.');
+      await release(tx, {id}, day(businessDateAt(new Date())), actorId, input.notes);
+      await tx.businessAudit.create({data: {actorId, subjectId: row.sourceId, action: 'ALLOCATION_RELEASE'}});
+      return row.sourceId;
+    }, readTransaction);
+  }
+
+  /// Supplies the cost of damage that was posted without one. The damage, its
+  /// date and the stock it moved stay as they are. A cost that was saved at
+  /// posting is history and cannot be replaced this way.
+  correctCost(id: string, input: CostCorrectionInput, actorId: string) {
+    return post(this.db(), 'DAMAGE_COST_CORRECTION:' + id, actorId, 'erp.write', input, async tx => {
+      const {kind, reversesId, lines: [line]} = await loadTransaction(tx, id);
+      if (kind !== 'DAMAGE' || reversesId) conflict('INVALID_CORRECTION', 'Choose the original record of damaged stock.');
+      if (line.unitCost) conflict('COST_RECORDED', 'The cost was saved when this was recorded. If the entry is wrong, reverse it and record it again.');
+      const previousCost = line.costCorrections.at(-1)?.correctedCost ?? null;
+      if (previousCost && moneyOf(previousCost) === parseMoney(input.unitCost)) conflict('SAME_COST', 'This is already the recorded cost.');
+      await tx.costCorrection.create({data: {lineId: line.id, previousCost, correctedCost: input.unitCost, reason: input.notes, date: day(businessDateAt(new Date())), actorId}});
+      await tx.businessAudit.create({data: {actorId, subjectId: id, action: 'DAMAGE_COST_CORRECTION'}});
+      return id;
+    }, readTransaction);
+  }
+
+  /// What a party still owes or is owed, document by document, beside the
+  /// payments and credits not yet matched to any. Oldest first.
+  async openItems(scope: Scope, id: string, q: OpenItemsQuery) {
+    return this.db().$transaction(async tx => {
+      const {name} = found(scope === 'customers' ? await tx.customer.findUnique({where: {id}}) : await tx.supplier.findUnique({where: {id}}));
+      const end = '9999-12-31';
+      const documents = Prisma.sql`SELECT * FROM (${documentsAt(end)}) d WHERE scope = ${scope} AND party_id = ${id}::uuid AND remaining > 0`;
+      const credits = Prisma.sql`SELECT * FROM (${creditsAt(end)}) c WHERE scope = ${scope} AND party_id = ${id}::uuid AND remaining > 0`;
+      const rows = await tx.$queryRaw<unknown[]>`SELECT kind, id, number, date::text, amount::text, remaining::text FROM (${q.side === 'documents' ? documents : credits}) rows
+        ORDER BY date, number, id LIMIT ${q.pageSize} OFFSET ${paginationOffset(q).skip}`;
+      const [sum] = await tx.$queryRaw<{documents: number; credits: number; owed: string; unallocated: string; balance: string}[]>`
+        SELECT (SELECT count(*)::int FROM (${documents}) a) documents, (SELECT count(*)::int FROM (${credits}) b) credits,
+          (SELECT coalesce(sum(remaining),0)::text FROM (${documents}) a) owed, (SELECT coalesce(sum(remaining),0)::text FROM (${credits}) b) unallocated,
+          (SELECT coalesce(sum(amount),0)::text FROM party_entries WHERE ${scope === 'customers' ? Prisma.sql`customer_id` : Prisma.sql`supplier_id`} = ${id}::uuid) balance`;
+      return {...paginated(rows, q, sum[q.side]), name, owed: sum.owed, unallocated: sum.unallocated, balance: sum.balance};
+    }, {isolationLevel: 'RepeatableRead'});
+  }
+
   receive(id: string, input: PostingInput, actorId: string) {
-    return post(this.db(), 'PURCHASE_RECEIVE:' + id, actorId, input, async tx => {
+    return post(this.db(), 'PURCHASE_RECEIVE:' + id, actorId, 'erp.write', input, async tx => {
       if (parseMoney(input.paid) > moneyOf(found(await tx.businessTransaction.findUnique({where: {id}})).amount)) {
         conflict('OVERPAYMENT', 'Payment exceeds the bill balance.');
       }
@@ -160,8 +240,8 @@ export class ErpService {
   }
 
   reverse(id: string, input: ReversalInput, actorId: string) {
-    return post(this.db(), 'BUSINESS_REVERSE:' + id, actorId, input, async tx => {
-      const original = found(await tx.businessTransaction.findUnique({where: {id}, include: detail}));
+    return post(this.db(), 'BUSINESS_REVERSE:' + id, actorId, 'erp.write', input, async tx => {
+      const original = await loadTransaction(tx, id);
       if (original.state === 'CANCELLED' || original.reversesId || original.reversal) {
         conflict('INVALID_STATE', 'This transaction has already been cancelled or reversed.');
       }
@@ -174,19 +254,31 @@ export class ErpService {
       }
       const paid = original.payments.reduce((sum, p) => sum + moneyOf(p.amount) * (p.reversesId ? -1n : 1n), 0n);
       if (paid !== 0n) conflict('PAYMENTS_EXIST', 'Reverse the purchase bill payments first.');
-      if (original.payments.some(payment => payment.date > date)) {
-        conflict('REVERSAL_DATE', 'The reversal date cannot precede a bill payment or payment reversal.');
+      const standing = original.derived.filter(row => !row.reversesId && !row.reversal);
+      if (standing.some(row => row.kind.endsWith('_REFUND'))) conflict('REFUNDS_EXIST', 'Reverse the refunds paid from this first.');
+      if (standing.length) conflict('RETURNS_EXIST', 'Reverse the returns against this bill first.');
+      if (original.settlements.some(row => !row.releasedOn)) conflict('ALLOCATIONS_EXIST', 'Remove the payments allocated to this first.');
+      if ([...original.payments, ...original.derived].some(row => row.date > date) || original.settlements.some(row => row.releasedOn! > date)) {
+        conflict('REVERSAL_DATE', 'The reversal date cannot precede a payment, return, refund or allocation of this record.');
       }
+      // The money goes back, so nothing can stay settled by it.
+      const released = await release(tx, {sourceId: id}, date, actorId, input.notes);
+      if (released.length) await tx.businessAudit.create({data: {actorId, subjectId: id, action: 'ALLOCATION_RELEASE'}});
       const {kind, subtotal, discount, charges, amount, customerId, supplierId, employeeId, categoryId, incomingId,
-        outgoingId, billId, partyName, reference} = original;
+        outgoingId, billId, partyName, reference, invoiceId, sourceId} = original;
+      const party = customerId ? await tx.customer.findUnique({where: {id: customerId}}) : supplierId ? await tx.supplier.findUnique({where: {id: supplierId}}) : null;
       const result = await tx.businessTransaction.create({data: {
         kind, subtotal, discount, charges, amount, customerId, supplierId, employeeId, categoryId, incomingId,
-        outgoingId, billId, partyName, reference, date, notes: input.notes, actorId, reversesId: original.id,
+        outgoingId, billId, partyName, reference, invoiceId, sourceId, issuedAs: await issuedAs(tx, party), date, notes: input.notes, actorId, reversesId: original.id,
         postedAt: new Date(), postedBy: actorId,
-        lines: {create: original.lines.map(l => ({productId: l.productId, productName: l.productName, quantity: -l.quantity, rate: l.rate, total: l.total}))},
+        lines: {create: original.lines.map(l => ({productId: l.productId, productName: l.productName, quantity: -l.quantity, rate: l.rate, total: l.total,
+          // The recorded cost, so a loss is undone at the amount it was taken.
+          unitCost: l.unitCost, saleLineId: l.saleLineId, purchaseLineId: l.purchaseLineId, discount: l.discount, charges: l.charges, damagedQuantity: l.damagedQuantity}))},
       }});
       for (const item of [...original.lines].sort((a, b) => a.productId.localeCompare(b.productId))) {
-        await moveStock(tx, {productId: item.productId, quantity: -item.quantity, date,
+        // Units that came back damaged never entered stock, so none leave it.
+        const quantity = item.damagedQuantity - item.quantity;
+        if (quantity) await moveStock(tx, {productId: item.productId, quantity, date,
           kind: 'REVERSAL', transactionId: result.id, actorId, notes: input.notes}, true);
       }
       await checkAccount(tx, incomingId);
@@ -194,6 +286,14 @@ export class ErpService {
     }, readTransaction);
   }
 
+  /// The number printed on a voucher, as both clients write it. Party statements
+  /// name it, so a customer can match a statement to the papers they hold.
+  private static voucher(row: {kind: string; reference: string}) {
+    const prefixes: Record<string, string> = {PURCHASE: 'BILL', CUSTOMER_PAYMENT: 'REC', SUPPLIER_PAYMENT: 'VCH',
+      SALE_RETURN: 'SRN', PURCHASE_RETURN: 'PRN', CUSTOMER_REFUND: 'RFD', SUPPLIER_REFUND: 'RFD'};
+    const number = row.reference.startsWith(row.kind + '-') && row.reference.slice(row.kind.length);
+    return number ? {...row, reference: (prefixes[row.kind] ?? 'TXN') + number} : row;
+  }
   async ledger(scope: 'customers'|'suppliers'|'accounts', id: string, q: LedgerQuery) {
     return this.db().$transaction(async tx => {
       const entity = scope === 'accounts' ? await tx.paymentAccount.findUnique({where: {id}})
@@ -205,7 +305,7 @@ export class ErpService {
         : Prisma.sql`SELECT * FROM party_entries WHERE supplier_id = ${id}::uuid`;
       const start = q.from ?? '0001-01-01';
       const end = q.to ?? '9999-12-31';
-      const data = await tx.$queryRaw`
+      const data = await tx.$queryRaw<{kind: string; reference: string}[]>`
         WITH entries AS (${entries}), running AS (
           SELECT *, sum(amount) OVER (ORDER BY date, created_at, kind, id ROWS UNBOUNDED PRECEDING) balance FROM entries
         )
@@ -217,7 +317,7 @@ export class ErpService {
         SELECT count(*) FILTER (WHERE date BETWEEN ${start}::date AND ${end}::date)::int total,
           coalesce(sum(amount) FILTER (WHERE date <= ${end}::date),0)::text balance,
           coalesce(sum(amount) FILTER (WHERE date < ${start}::date),0)::text opening FROM entries`;
-      return {...paginated(data as unknown[], q, summary.total), name, balance: summary.balance, opening: summary.opening};
+      return {...paginated(scope === 'accounts' ? data : data.map(ErpService.voucher), q, summary.total), name, balance: summary.balance, opening: summary.opening};
     }, {isolationLevel: 'RepeatableRead'});
   }
 }

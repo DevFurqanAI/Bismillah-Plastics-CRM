@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../api/api_exception.dart';
@@ -188,8 +190,18 @@ class _ListFilterBarState extends State<ListFilterBar> {
     text: widget.query.search,
   );
 
+  Timer? _debounce;
+
+  void _apply() {
+    _debounce?.cancel();
+    final search = _search.text.trim();
+    if (search == widget.query.search) return;
+    widget.onChanged(widget.query.copyWith(search: search));
+  }
+
   @override
   void dispose() {
+    _debounce?.cancel();
     _search.dispose();
     super.dispose();
   }
@@ -217,37 +229,43 @@ class _ListFilterBarState extends State<ListFilterBar> {
                       onPressed: () {
                         _search.clear();
                         setState(() {});
-                        widget.onChanged(widget.query.copyWith(search: ''));
+                        _apply();
                       },
                     ),
             ),
-            onChanged: (_) => setState(() {}),
-            // Search on submit rather than per keystroke: the server escapes
-            // wildcards and a request per character is wasteful on mobile data.
-            onSubmitted: (value) =>
-                widget.onChanged(widget.query.copyWith(search: value.trim())),
+            onChanged: (_) {
+              setState(() {});
+              // Once typing pauses, as in the pickers and on the web: a request
+              // per character is wasteful on mobile data.
+              _debounce?.cancel();
+              _debounce = Timer(const Duration(milliseconds: 400), _apply);
+            },
+            onSubmitted: (_) => _apply(),
           ),
           if (widget.showStatusFilter) ...[
             const SizedBox(height: 8),
             Row(
               children: [
-                for (final option in const [
-                  ('active', 'Active'),
-                  ('inactive', 'Inactive'),
-                  ('all', 'All'),
-                ])
-                  Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: ChoiceChip(
-                      label: Text(option.$2),
-                      visualDensity: VisualDensity.compact,
-                      selected: widget.query.status == option.$1,
-                      onSelected: (_) => widget.onChanged(
-                        widget.query.copyWith(status: option.$1),
-                      ),
-                    ),
+                Expanded(
+                  child: Wrap(
+                    spacing: 8,
+                    children: [
+                      for (final option in const [
+                        ('active', 'Active'),
+                        ('inactive', 'Inactive'),
+                        ('all', 'All'),
+                      ])
+                        ChoiceChip(
+                          label: Text(option.$2),
+                          visualDensity: VisualDensity.compact,
+                          selected: widget.query.status == option.$1,
+                          onSelected: (_) => widget.onChanged(
+                            widget.query.copyWith(status: option.$1),
+                          ),
+                        ),
+                    ],
                   ),
-                const Spacer(),
+                ),
                 if (widget.total != null)
                   Text(
                     '${widget.total} ${widget.total == 1 ? 'record' : 'records'}',

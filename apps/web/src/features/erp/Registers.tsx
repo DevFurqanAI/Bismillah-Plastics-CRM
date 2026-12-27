@@ -126,7 +126,7 @@ function SettingsForm({settings,reload}: {settings:Settings;reload:()=>void}) {
   </form></Panel>;
 }
 
-type User = {id:string;displayName:string;email:string;role:'OWNER'|'SUPER_ADMIN';isActive:boolean};
+type User = {id:string;displayName:string;email:string;role:'OWNER'|'SUPER_ADMIN';isActive:boolean;mustChangePassword:boolean};
 type Audit = {id:string;actorId:string;subjectId:string;action:string;createdAt:string;actorName:string|null;subjectName:string|null};
 export function Administration() {
   const {state:auth}=useAuth();
@@ -145,7 +145,7 @@ export function Administration() {
       {key:'name',label:'Name',render:r=>r.displayName},{key:'email',label:'Email',render:r=>r.email},
       {key:'role',label:'Role',render:r=>r.role==='OWNER'?'Owner':'Super Admin'},
       {key:'status',label:'Status',render:r=><>{r.id===self&&<Status tone="info">You</Status>}
-        <Status tone={r.isActive?'success':'neutral'}>{r.isActive?'Active':'Inactive'}</Status></>},
+        <Status tone={r.isActive?'success':'neutral'}>{r.isActive?'Active':'Inactive'}</Status>{r.mustChangePassword&&<Status tone="warning">Temporary password</Status>}</>},
     ]}/><Pager meta={result.meta} change={(page,size)=>set({page,size})}/></>}</Result></Panel>
     <Panel title="Audit history"><Result load={audit}>{result=><><Table rows={result.data} columns={[
       {key:'action',label:'Action',render:r=>r.action.replaceAll('_',' ')},
@@ -170,7 +170,7 @@ function UserForm({user,done}: {user?:User;done:()=>void}) {
         <option value="active">Active</option><option value="inactive">Inactive</option></select></label>:<>
         <Field label="Name" value={name} maxLength={100} required onChange={e=>setName(e.target.value)}/>
         <Field label="Email" type="email" value={email} maxLength={254} required onChange={e=>setEmail(e.target.value)}/>
-        <Field label="Initial password" type="password" autoComplete="new-password" value={password} required minLength={15} maxLength={128} onChange={e=>setPassword(e.target.value)}/>
+        <Field label="Temporary password" hint="Give it to them directly. They must replace it at first sign-in." type="password" autoComplete="new-password" value={password} required minLength={15} maxLength={128} onChange={e=>setPassword(e.target.value)}/>
       </>}
       <label className="ui-field">Role<select value={role} onChange={e=>setRole(e.target.value as User['role'])}>
         <option value="OWNER">Owner</option><option value="SUPER_ADMIN">Super Admin</option></select></label>
@@ -198,7 +198,7 @@ function AccountRecovery({user,done}: {user:User;done:()=>void}) {
     <form data-unsaved={password!==''||undefined} onSubmit={e=>{e.preventDefault();void reset.save(()=>({password}));}}>
       <fieldset className="form-grid" disabled={reset.locked}>
         <Field label="Temporary password" type="password" autoComplete="new-password" required minLength={15} maxLength={128}
-          hint="Give it to them directly. They can change it from Account security once signed in." value={password} onChange={e=>setPassword(e.target.value)}/>
+          hint="Give it to them directly. They must replace it when they next sign in." value={password} onChange={e=>setPassword(e.target.value)}/>
       </fieldset>
       <SaveStatus state={reset}/>
       <div className="form-actions"><Button type="submit" disabled={reset.locked}>Set temporary password</Button></div>

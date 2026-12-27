@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 /// The stored session: an opaque bearer token plus the expiry the server
@@ -29,33 +31,60 @@ class SessionStore {
 
   final FlutterSecureStorage _storage;
 
-  static const _tokenKey = 'bp_session_token';
-  static const _expiryKey = 'bp_session_expires_at';
+  static const _key = 'bp_session';
+
+  /// Where versions before 1.1 kept the two halves separately.
+  static const _oldTokenKey = 'bp_session_token';
+  static const _oldExpiryKey = 'bp_session_expires_at';
 
   Future<StoredSession?> read() async {
-    final token = await _storage.read(key: _tokenKey);
-    final expiry = await _storage.read(key: _expiryKey);
-    if (token == null || expiry == null) return null;
-
-    final expiresAt = DateTime.tryParse(expiry);
-    if (expiresAt == null) {
-      // Unparseable expiry means a corrupt entry; discard rather than guess.
-      await clear();
-      return null;
+    final raw = await _storage.read(key: _key);
+    if (raw != null) {
+      final parsed = _decode(raw);
+      if (parsed == null) await clear();
+      return parsed;
     }
-    return StoredSession(token: token, expiresAt: expiresAt.toUtc());
+    final token = await _storage.read(key: _oldTokenKey);
+    final expiry = DateTime.tryParse(
+      await _storage.read(key: _oldExpiryKey) ?? '',
+    );
+    if (token == null || expiry == null) return null;
+    final session = StoredSession(token: token, expiresAt: expiry.toUtc());
+    await write(session);
+    return session;
   }
 
+  /// One entry, so a token can never be paired with another session's expiry.
   Future<void> write(StoredSession session) async {
-    await _storage.write(key: _tokenKey, value: session.token);
     await _storage.write(
-      key: _expiryKey,
-      value: session.expiresAt.toUtc().toIso8601String(),
+      key: _key,
+      value: jsonEncode({
+        'token': session.token,
+        'expiresAt': session.expiresAt.toUtc().toIso8601String(),
+      }),
     );
+    await _clearOld();
   }
 
   Future<void> clear() async {
-    await _storage.delete(key: _tokenKey);
-    await _storage.delete(key: _expiryKey);
+    await _storage.delete(key: _key);
+    await _clearOld();
+  }
+
+  Future<void> _clearOld() async {
+    await _storage.delete(key: _oldTokenKey);
+    await _storage.delete(key: _oldExpiryKey);
+  }
+
+  static StoredSession? _decode(String raw) {
+    try {
+      final json = jsonDecode(raw) as Map<String, dynamic>;
+      return StoredSession(
+        token: json['token'] as String,
+        expiresAt: DateTime.parse(json['expiresAt'] as String).toUtc(),
+      );
+    } on Object {
+      return null;
+    }
   }
 }

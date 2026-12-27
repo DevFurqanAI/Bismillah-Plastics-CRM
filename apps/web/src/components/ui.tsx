@@ -24,7 +24,12 @@ export function LinkButton({variant='secondary',size='md',iconOnly=false,loading
 }
 export function Field({label,error,hint,id,...props}:InputHTMLAttributes<HTMLInputElement>&{label:string;error?:string;hint?:string}) {
   const generated=useId();const name=id??generated;
-  return <div className="ui-field"><label htmlFor={name}>{label}</label><input {...props} id={name} aria-invalid={error?true:undefined}
+  return <div className="ui-field"><label htmlFor={name}>{label}</label><input {...props} id={name} onFocus={event=>{
+    props.onFocus?.(event);
+    // Typing replaces a figure. Left as it was, a 3 typed into a quantity of 1 became 13.
+    const input=event.currentTarget;
+    if(props.inputMode==='decimal'||props.inputMode==='numeric')requestAnimationFrame(()=>{if(document.activeElement===input)input.select();});
+  }} aria-invalid={error?true:undefined}
     aria-describedby={[hint?`${name}-hint`:null,error?`${name}-error`:null].filter(Boolean).join(' ')||undefined}/>
     {hint&&<small id={`${name}-hint`}>{hint}</small>}{error&&<small id={`${name}-error`} className="bad">{error}</small>}</div>;
 }

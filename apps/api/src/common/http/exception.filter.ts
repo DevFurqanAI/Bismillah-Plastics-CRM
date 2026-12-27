@@ -28,7 +28,11 @@ export class ApiExceptionFilter implements ExceptionFilter {
     const candidate = mapped?.getStatus() ?? (exception instanceof HttpException ? exception.getStatus() : 500);
     const status = Number.isInteger(candidate) && candidate >= 400 && candidate <= 599 ? candidate : 500;
     const [code, message] = messages[status] ?? (status < 500 ? ['REQUEST_ERROR', 'Request could not be processed.'] : ['INTERNAL_ERROR', 'An unexpected error occurred.']);
-    if (status >= 500) console.error(JSON.stringify({ event: 'http.error', requestId, status, code: mapped?.code ?? code }));
+    // Enough to alert on a failed posting and find its cause: the route as
+    // written in the code and the kind of error, never a value or a message.
+    if (status >= 500) console.error(JSON.stringify({ event: 'http.error', requestId, status, code: mapped?.code ?? code, method: req.method,
+      route: (req as { route?: { path?: string } }).route?.path, error: exception instanceof Error ? exception.name : typeof exception,
+      cause: exception instanceof Prisma.PrismaClientKnownRequestError ? exception.code : undefined }));
     if (adapter.isHeadersSent(res)) { adapter.end(res); return; }
     adapter.setHeader(res, 'X-Request-Id', requestId);
     adapter.setHeader(res, 'Cache-Control', 'no-store');

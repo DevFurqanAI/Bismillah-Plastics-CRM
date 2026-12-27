@@ -2,8 +2,8 @@
 
 The Flutter client for the [Bismillah Plastics CRM](../../README.md). It talks to
 the same NestJS API as the web workspace, over the same frozen `openapi-v1.json`
-contract, and covers every module: masters, registers, all twelve transaction
-kinds, sales invoicing and receipts, inventory, ledgers, reports, settings and
+contract, and covers every module: masters, registers, all
+transaction kinds, payment allocation, returns and refunds, sales invoicing and receipts, inventory, ledgers, reports, settings and
 administration.
 
 Application id `com.bismillahplastics.crm`. Android is the only target that is
@@ -11,14 +11,15 @@ built and tested; the iOS folder is the unmodified Flutter scaffold.
 
 ## Requirements
 
-Flutter with Dart `^3.13.7`, and an Android device or emulator on API 23+
+Flutter with Dart `^3.13.7`, and an Android device or emulator on Android 7.0 (API 24) or later
 (`flutter_secure_storage` v11 wraps the session token in the Android Keystore).
 
 ## Running against a local API
 
 The base URL is injected at build time and is never hardcoded, so every run
 needs `--dart-define`. The API itself must already be running
-(`npm run dev:api` at the repository root).
+(`npm run dev:api` at the repository root). It uses the database named in
+`apps/api/.env`: check that this is a local one first.
 
 **Emulator** — `10.0.2.2` is the emulator's alias for the host machine:
 
@@ -41,8 +42,29 @@ permitted in debug builds only, via `android/app/src/debug/res/xml/network_secur
 
 ```bash
 flutter analyze
-flutter test        # 45 tests
+flutter test
 ```
+
+Five tests in `live_server_test.dart` are skipped here. They need a server, and
+run with `npm run test:db:isolated -w @bp/api -- mobile-client acceptance` from the root.
+
+`layout_test.dart` opens every screen on small phones and with large text, using
+replies recorded from the real API in `test/support/month.json`.
+
+`integration_test/device_test.dart` works through a day on a real Android system.
+It types a fictional password and posts entries, so it runs only against the
+throwaway server of `apps/api/test/device-database.test.mjs`. Build it first,
+then name the device:
+
+```bash
+flutter build apk --debug --target integration_test/device_test.dart --dart-define=API_BASE_URL=http://127.0.0.1:4010/api/v1
+BP_DEVICE=emulator-5554 npm run test:db:isolated -w @bp/api -- device
+```
+
+That build replaces the ordinary debug APK. Build the app again afterwards.
+
+Once the API holds allocations, returns, refunds or the new openings, it refuses
+apps older than 1.2.0. See `docs/operations.md`.
 
 `test/query_contract_test.dart` reads the real `openapi-v1.json` from the
 repository root and fails if this client would send a query parameter the API
@@ -52,7 +74,7 @@ rejects. It is the reason the register and master lists stopped breaking with
 ## How it is put together
 
 `lib/src` follows the backend's own unification rather than inventing a parallel
-structure: twelve transaction kinds share one module, three registers share one,
+structure: all transaction kinds share one module, three registers share one,
 and three master kinds share one.
 
 | Folder | Contents |
@@ -70,8 +92,9 @@ Three rules carried over from the API, worth preserving:
   `formatPkr` digit for digit so the two clients never disagree on a figure.
 - **Write timeouts are 60s.** Posting waits on a global advisory lock; timing out
   earlier would abandon a request that still commits.
-- **Writes carry a `requestId`** generated once per attempt, so a retry of the
-  same attempt cannot double-post. A rejected request gets a fresh key.
+- **Every posting goes through `api/submission.dart`.** It stores the key and body
+  before sending and keeps them until the server's answer is known, so a retry
+  cannot post twice. Only a definite refusal gets a fresh key.
 
 ## Release builds
 
@@ -145,11 +168,10 @@ The Play Store is not required. For a small, known set of users:
 
 ## Known gaps
 
-- No offline mode or write queue; connectivity is required.
+- No offline mode; connectivity is required.
 - No push notifications. Screens fetch on load and on pull-to-refresh, so data
   is fresh rather than live.
 - A sleeping free-tier API takes longer to wake than the 10s connect timeout
   here, so the first request after an idle spell reads as a connection failure.
-- The invoice list has no customer or date filters yet, unlike the web list.
-- Search runs on submit rather than per keystroke, deliberately, to avoid a
-  request per character on mobile data.
+- The invoice list searches by number, customer or notes and filters by status, but
+  has no date range yet, unlike the web list.

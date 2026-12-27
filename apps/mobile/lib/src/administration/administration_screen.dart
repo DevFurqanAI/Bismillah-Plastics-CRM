@@ -6,8 +6,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../api/api_client.dart';
 import '../api/api_exception.dart';
 import '../auth/auth_controller.dart';
+import '../common/business_date.dart';
+import '../common/paged_controller.dart';
+import '../common/paged_query.dart';
 import '../common/widgets/app_shell.dart';
 import '../common/widgets/async_view.dart';
+import '../common/widgets/paged_list.dart';
 
 /// An administrator account. Secrets are never returned by the API.
 class AdminUser {
@@ -17,6 +21,7 @@ class AdminUser {
     required this.displayName,
     required this.role,
     required this.isActive,
+    required this.mustChangePassword,
   });
 
   final String id;
@@ -24,6 +29,9 @@ class AdminUser {
   final String displayName;
   final String role;
   final bool isActive;
+
+  /// Has not yet replaced the password an administrator gave them.
+  final bool mustChangePassword;
 
   bool get isSuperAdmin => role == 'SUPER_ADMIN';
 
@@ -33,6 +41,7 @@ class AdminUser {
     displayName: json['displayName'] as String? ?? '',
     role: json['role'] as String? ?? 'OWNER',
     isActive: json['isActive'] as bool? ?? true,
+    mustChangePassword: json['mustChangePassword'] as bool? ?? false,
   );
 }
 
@@ -66,25 +75,45 @@ class AuditEntry {
   );
 }
 
-final adminUsersProvider = FutureProvider<ApiPage<AdminUser>>(
-  (ref) => ref
-      .watch(apiClientProvider)
+final adminUsersProvider =
+    AsyncNotifierProvider<AdminUsersController, PagedState<AdminUser>>(
+      AdminUsersController.new,
+    );
+
+class AdminUsersController extends PagedController<AdminUser> {
+  @override
+  void watchInputs() => ref.watch(accountClientProvider);
+
+  @override
+  Future<ApiPage<AdminUser>> fetch(int page) => ref
+      .read(accountClientProvider)
+      .client
       .page<AdminUser>(
         '/erp/users',
         AdminUser.fromJson,
-        query: {'page': '1', 'pageSize': '50'},
-      ),
-);
+        query: {'page': '$page', 'pageSize': '20'},
+      );
+}
 
-final auditProvider = FutureProvider<ApiPage<AuditEntry>>(
-  (ref) => ref
-      .watch(apiClientProvider)
+final auditProvider =
+    AsyncNotifierProvider<AuditController, PagedState<AuditEntry>>(
+      AuditController.new,
+    );
+
+class AuditController extends PagedController<AuditEntry> {
+  @override
+  void watchInputs() => ref.watch(accountClientProvider);
+
+  @override
+  Future<ApiPage<AuditEntry>> fetch(int page) => ref
+      .read(accountClientProvider)
+      .client
       .page<AuditEntry>(
         '/erp/audit',
         AuditEntry.fromJson,
-        query: {'page': '1', 'pageSize': '50'},
-      ),
-);
+        query: {'page': '$page', 'pageSize': '20'},
+      );
+}
 
 /// Super Admin only: accounts and the administrative audit trail.
 class AdministrationScreen extends ConsumerWidget {
@@ -139,48 +168,70 @@ class _UsersTab extends ConsumerWidget {
         error: error,
         onRetry: () => ref.invalidate(adminUsersProvider),
       ),
-      AsyncData(:final value) => RefreshIndicator(
-        onRefresh: () async => ref.invalidate(adminUsersProvider),
-        child: ListView.builder(
-          physics: const AlwaysScrollableScrollPhysics(),
-          itemCount: value.data.length,
-          itemBuilder: (context, index) {
-            final user = value.data[index];
-            final isSelf = user.id == selfId;
-            return ListTile(
-              leading: CircleAvatar(
-                child: Text(
-                  user.displayName.isEmpty
-                      ? '?'
-                      : user.displayName.characters.first.toUpperCase(),
+      AsyncData(:final value) => PagedListView<AdminUser>(
+        state: value,
+        onRefresh: ref.read(adminUsersProvider.notifier).refresh,
+        onLoadMore: ref.read(adminUsersProvider.notifier).loadMore,
+        header: canWrite
+            ? Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: FilledButton.tonalIcon(
+                    onPressed: () async {
+                      final created = await showDialog<bool>(
+                        context: context,
+                        builder: (_) => const _NewUserDialog(),
+                      );
+                      if (created ?? false) {
+                        ref.invalidate(adminUsersProvider);
+                        ref.invalidate(auditProvider);
+                      }
+                    },
+                    icon: const Icon(Icons.person_add_alt),
+                    label: const Text('New user'),
+                  ),
                 ),
+              )
+            : null,
+        itemBuilder: (context, user) {
+          final isSelf = user.id == selfId;
+          return ListTile(
+            leading: CircleAvatar(
+              child: Text(
+                user.displayName.isEmpty
+                    ? '?'
+                    : user.displayName.characters.first.toUpperCase(),
               ),
-              title: Row(
-                children: [
-                  Expanded(child: Text(user.displayName)),
-                  if (!user.isActive)
-                    Text(
-                      'Disabled',
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: Theme.of(context).colorScheme.error,
-                      ),
+            ),
+            title: Row(
+              children: [
+                Expanded(child: Text(user.displayName)),
+                if (!user.isActive)
+                  Text(
+                    'Disabled',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: Theme.of(context).colorScheme.error,
                     ),
-                ],
-              ),
-              subtitle: Text('${user.email}\n${roleLabel(user.role)}'),
-              isThreeLine: true,
-              trailing: canWrite && !isSelf
-                  ? _UserMenu(user: user)
-                  : isSelf
-                  ? const Chip(
-                      label: Text('You'),
-                      visualDensity: VisualDensity.compact,
-                    )
-                  : null,
-            );
-          },
-        ),
+                  ),
+              ],
+            ),
+            subtitle: Text(
+              '${user.email}\n${roleLabel(user.role)}'
+              '${user.mustChangePassword ? ' · Temporary password' : ''}',
+            ),
+            isThreeLine: true,
+            trailing: canWrite && !isSelf
+                ? _UserMenu(user: user)
+                : isSelf
+                ? const Chip(
+                    label: Text('You'),
+                    visualDensity: VisualDensity.compact,
+                  )
+                : null,
+          );
+        },
       ),
       _ => const Center(child: CircularProgressIndicator()),
     };
@@ -377,33 +428,27 @@ class _AuditTab extends ConsumerWidget {
         error: error,
         onRetry: () => ref.invalidate(auditProvider),
       ),
-      AsyncData(:final value) when value.data.isEmpty => const EmptyState(
-        title: 'No audit entries',
-        message: 'Administrative actions are recorded here.',
-        icon: Icons.history,
-      ),
-      AsyncData(:final value) => RefreshIndicator(
-        onRefresh: () async => ref.invalidate(auditProvider),
-        child: ListView.builder(
-          physics: const AlwaysScrollableScrollPhysics(),
-          itemCount: value.data.length,
-          itemBuilder: (context, index) {
-            final entry = value.data[index];
-            return ListTile(
-              dense: true,
-              isThreeLine: true,
-              leading: const Icon(Icons.history, size: 20),
-              title: Text(_label(entry.action)),
-              // An audit trail of identifiers is not one anyone can read, so
-              // name the record and the person who changed it.
-              subtitle: Text(
-                '${entry.subjectName ?? 'Record no longer exists'}\n'
-                'By ${entry.actorName ?? 'a removed account'} · '
-                '${_timestamp(entry.createdAt)}',
-              ),
-            );
-          },
-        ),
+      AsyncData(:final value) => PagedListView<AuditEntry>(
+        state: value,
+        emptyTitle: 'No audit entries',
+        emptyMessage: 'Administrative actions are recorded here.',
+        onRefresh: ref.read(auditProvider.notifier).refresh,
+        onLoadMore: ref.read(auditProvider.notifier).loadMore,
+        itemBuilder: (context, entry) {
+          return ListTile(
+            dense: true,
+            isThreeLine: true,
+            leading: const Icon(Icons.history, size: 20),
+            title: Text(_label(entry.action)),
+            // An audit trail of identifiers is not one anyone can read, so
+            // name the record and the person who changed it.
+            subtitle: Text(
+              '${entry.subjectName ?? 'Record no longer exists'}\n'
+              'By ${entry.actorName ?? 'a removed account'} · '
+              '${_timestamp(entry.createdAt)}',
+            ),
+          );
+        },
       ),
       _ => const Center(child: CircularProgressIndicator()),
     };
@@ -420,6 +465,9 @@ class _AuditTab extends ConsumerWidget {
     'CATEGORY_UPDATE' => 'Expense category updated',
     'BUSINESS_SETTINGS_UPDATE' => 'Business settings updated',
     'PURCHASE_DRAFT_CANCEL' => 'Purchase draft cancelled',
+    'ALLOCATION_CREATE' => 'Payment allocated',
+    'ALLOCATION_RELEASE' => 'Allocation removed',
+    'DAMAGE_COST_CORRECTION' => 'Cost of damage supplied',
     _ =>
       action
           .split('_')
@@ -431,13 +479,137 @@ class _AuditTab extends ConsumerWidget {
           .join(' '),
   };
 
-  /// Timestamps are UTC ISO-8601; show them in the device's local time.
+  /// In factory time, so the same event reads the same on every device.
   static String _timestamp(String raw) {
     final parsed = DateTime.tryParse(raw);
-    if (parsed == null) return raw;
-    final local = parsed.toLocal();
-    String two(int value) => value.toString().padLeft(2, '0');
-    return '${two(local.day)}/${two(local.month)}/${local.year} '
-        '${two(local.hour)}:${two(local.minute)}';
+    return parsed == null ? raw : BusinessDate.moment(parsed);
   }
+}
+
+/// Creates an account. Its first sign-in enrols an authenticator and replaces
+/// the password entered here.
+class _NewUserDialog extends ConsumerStatefulWidget {
+  const _NewUserDialog();
+
+  @override
+  ConsumerState<_NewUserDialog> createState() => _NewUserDialogState();
+}
+
+class _NewUserDialogState extends ConsumerState<_NewUserDialog> {
+  final _name = TextEditingController();
+  final _email = TextEditingController();
+  final _password = TextEditingController();
+  String _role = 'OWNER';
+  bool _busy = false;
+  ApiException? _failure;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _email.dispose();
+    _password.dispose();
+    super.dispose();
+  }
+
+  Future<void> _create() async {
+    setState(() {
+      _busy = true;
+      _failure = null;
+    });
+    try {
+      await ref
+          .read(apiClientProvider)
+          .post(
+            '/erp/users',
+            body: {
+              'displayName': _name.text.trim(),
+              'email': _email.text.trim(),
+              'password': _password.text,
+              'role': _role,
+            },
+          );
+      if (mounted) Navigator.pop(context, true);
+    } on ApiException catch (failure) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _failure = failure;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('New user'),
+    scrollable: true,
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _field(_name, 'Name', 'displayName'),
+        _field(_email, 'Email', 'email', keyboard: TextInputType.emailAddress),
+        _field(
+          _password,
+          'Temporary password',
+          'password',
+          secret: true,
+          helper:
+              '15 to 128 characters. They must replace it at first sign-in.',
+        ),
+        DropdownButtonFormField<String>(
+          initialValue: _role,
+          decoration: const InputDecoration(
+            labelText: 'Role',
+            border: OutlineInputBorder(),
+          ),
+          items: [
+            for (final role in const ['OWNER', 'SUPER_ADMIN'])
+              DropdownMenuItem(value: role, child: Text(roleLabel(role))),
+          ],
+          onChanged: _busy ? null : (value) => _role = value!,
+        ),
+        if (_failure != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Text(
+              _failure!.message,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ),
+      ],
+    ),
+    actions: [
+      TextButton(
+        onPressed: _busy ? null : () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: _busy ? null : _create,
+        child: const Text('Create user'),
+      ),
+    ],
+  );
+
+  Widget _field(
+    TextEditingController controller,
+    String label,
+    String key, {
+    bool secret = false,
+    String? helper,
+    TextInputType? keyboard,
+  }) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: TextField(
+      controller: controller,
+      enabled: !_busy,
+      obscureText: secret,
+      keyboardType: keyboard,
+      decoration: InputDecoration(
+        labelText: label,
+        helperText: helper,
+        helperMaxLines: 2,
+        errorText: _failure?.fieldErrors[key]?.first,
+        border: const OutlineInputBorder(),
+      ),
+    ),
+  );
 }

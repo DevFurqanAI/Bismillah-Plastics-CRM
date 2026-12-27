@@ -1,4 +1,5 @@
-import { ActionLink, retainNavigationFor, useWorkspaceNavigation } from './record-navigation';
+import { UnconfirmedNotice, UnconfirmedPage } from './Unconfirmed';
+import { ActionLink, LeaveGuard, retainNavigationFor, useWorkspaceNavigation } from './record-navigation';
 import { useEffect, useLayoutEffect,useRef, useState } from 'react';
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useParams } from 'react-router';
 import { ArrowLeftRight, BarChart3, BookOpen, Boxes, Building2, ChartNoAxesCombined, ChevronDown, ChevronLeft, ChevronRight,
@@ -21,7 +22,8 @@ import { groups, navigation, pageLabel, parentPage, roleLabel } from './navigati
 const icons = {dashboard:LayoutDashboard,customers:Users,invoices:ReceiptText,payments:Wallet,ledger:BookOpen,
   suppliers:Truck,products:Package,inventory:Boxes,production:Factory,accounts:Building2,expense:ReceiptText,
   transfer:ArrowLeftRight,reports:BarChart3,profit:ChartNoAxesCombined,settings:Settings,admin:ShieldCheck};
-const transactionKinds:BusinessKind[]=['PURCHASE','SUPPLIER_PAYMENT','CUSTOMER_PAYMENT','PRODUCTION','EXPENSE','TRANSFER','ADJUSTMENT','DAMAGE','CONTRIBUTION','WITHDRAWAL'];
+const transactionKinds:BusinessKind[]=['PURCHASE','SUPPLIER_PAYMENT','CUSTOMER_PAYMENT','PRODUCTION','EXPENSE','TRANSFER','ADJUSTMENT','DAMAGE','CONTRIBUTION','WITHDRAWAL',
+  'SALE_RETURN','PURCHASE_RETURN','CUSTOMER_REFUND','SUPPLIER_REFUND'];
 const registers:Register[]=['accounts','employees','expense-categories'];
 function AccessDenied(){return <Panel><EmptyState title="Access denied" description="Your account does not have permission for this page." action={<Link to="/">Dashboard</Link>}/></Panel>;}
 type Links=ReturnType<typeof navigation>;
@@ -274,6 +276,7 @@ export function Workspace(){
       <div className="content workspace-content" id="workspace-content" tabIndex={-1}>
         <div className="page-motion" key={pathname}>
         {message&&<Notice tone="danger">{message}</Notice>}
+        {pathname!=='/unconfirmed'&&<UnconfirmedNotice/>}
         <SessionWarning expiresAt={identity.expiresAt}/>
         <Routes>
           <Route path="/" element={business?<Dashboard/>:<AccessDenied/>}/>
@@ -311,12 +314,14 @@ export function Workspace(){
             <Panel><dl className="checks"><div><dt>Name</dt><dd>{identity.data.displayName}</dd></div><div><dt>Email</dt><dd>{identity.data.email}</dd></div>
               <div><dt>Role</dt><dd>{roleLabel(access.role)}</dd></div><div><dt>Session expires (Pakistan)</dt><dd>{new Date(identity.expiresAt).toLocaleString('en-PK',{timeZone:'Asia/Karachi'})}</dd></div></dl>
               <Button onClick={()=>void refresh()} disabled={busy}>Verify session</Button></Panel></section>}/>
+          <Route path="/unconfirmed" element={<UnconfirmedPage/>}/>
           <Route path="/security" element={<SecurityPage/>}/>
           <Route path="*" element={<Panel><EmptyState title="Page not found" description="This page does not exist." action={<Link to="/">Dashboard</Link>}/></Panel>}/>
         </Routes>
         </div>
       </div>
     </main>
+    <LeaveGuard/>
     {palette&&<Palette links={links} access={access} onClose={()=>{setPalette(false);searchButton.current?.focus();}}/>}
   </div>;
 }

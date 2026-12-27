@@ -1,0 +1,105 @@
+import { BusinessError, request } from '../features/masters/master-api.ts';
+
+/// Postings whose result is not known yet, per account, in this browser.
+///
+/// A posting is written here before it is sent and removed once the server has
+/// answered for certain. If the connection drops, the tab is closed or the
+/// session ends in between, the same request (same key, same body) can still be
+/// finished later, and the server will not record it twice. Holding it only in
+/// the form lost the key, so the next attempt was a second posting.
+///
+/// Entries hold amounts, notes and record ids, never credentials, and exist
+/// only while a posting is unsettled.
+export type Pending = {requestId:string;path:string;method:string;body:object;label:string;at:string};
+
+const key = (user:string) => 'bp-unconfirmed:'+user;
+const sending = new Set<string>();
+const listeners = new Set<() => void>();
+/// Used when the browser refuses storage, so that a retry within the page works.
+const fallback = new Map<string,string>();
+let owner: string|undefined;
+let shown: readonly Pending[] = [];
+
+function read(user:string): Pending[] {
+  try {
+    const saved: unknown = JSON.parse(fallback.get(user) ?? localStorage.getItem(key(user)) ?? '[]');
+    return Array.isArray(saved) ? saved.filter((x): x is Pending => !!x && typeof x.requestId==='string' && typeof x.path==='string'
+      && typeof x.method==='string' && !!x.body && typeof x.body==='object') : [];
+  } catch {return [];}
+}
+function write(user:string, items:Pending[]) {
+  const text = JSON.stringify(items);
+  try {
+    if (items.length) localStorage.setItem(key(user),text); else localStorage.removeItem(key(user));
+    fallback.delete(user);
+  } catch {fallback.set(user,text);}
+  publish();
+}
+function publish() {
+  shown = owner ? read(owner).filter(item=>!sending.has(item.requestId)) : [];
+  for (const listener of listeners) listener();
+}
+/// Shows the journal of whoever is signed in, and of nobody else.
+export function openJournal(user?:string) {if (owner!==user) {owner=user;publish();}}
+export const unconfirmed = () => shown;
+export function watchJournal(listener:() => void) {
+  // Another tab may settle an entry.
+  const changed = (event:StorageEvent) => {if (owner && event.key===key(owner)) publish();};
+  listeners.add(listener);
+  if (typeof window!=='undefined') window.addEventListener('storage',changed);
+  return () => {listeners.delete(listener);if (typeof window!=='undefined') window.removeEventListener('storage',changed);};
+}
+
+/// Whether a failure proves that nothing was recorded.
+///
+/// Losing access is only proof on a first attempt: the server checks access
+/// before it looks up the key, so on a repeat it says nothing about the first.
+export function provesUnsaved(error:unknown, repeated:boolean) {
+  if (!(error instanceof BusinessError) || !error.code || error.status<400 || error.status>=500) return false;
+  if ([401,408,429].includes(error.status) || ['TRANSACTION_CONFLICT','REQUEST_REUSED'].includes(error.code)) return false;
+  return ![403,426].includes(error.status) || !repeated;
+}
+
+function describe(path:string, body:Record<string,unknown>) {
+  const kind = typeof body.kind==='string' ? body.kind.toLowerCase().replaceAll('_',' ') : 'entry';
+  const name = path.endsWith('/reverse')||path.endsWith('/cancel') ? 'reversal' : path.endsWith('/issue') ? 'issue of a draft'
+    : path.endsWith('/returns') ? 'return of goods' : path.endsWith('/cost-corrections') ? 'cost of damaged stock' : path.endsWith('/release') ? 'removal of an allocation' : path==='/erp/allocations' ? 'allocation of a payment'
+    : path==='/sales/invoices' ? 'sales invoice' : path==='/sales/receipts' ? 'invoice payment'
+    : path==='/finished-stock/opening' ? 'opening stock' : path.startsWith('/erp/registers') ? 'new '+path.split('/').at(-1) : kind;
+  const amount = typeof body.amount==='string' ? ' of PKR '+body.amount : '';
+  const date = typeof body.date==='string' ? ' dated '+body.date : '';
+  return name[0].toUpperCase()+name.slice(1)+amount+date;
+}
+
+/// Sends a posting under its request key.
+export async function sendPosting(path:string, method:string, body:object & {requestId:string}): Promise<unknown> {
+  const user = owner;
+  if (!user) return request(path,method,body);
+  const {requestId} = body;
+  const repeated = read(user).some(item=>item.requestId===requestId);
+  sending.add(requestId);
+  if (!repeated) write(user,[...read(user),{requestId,path,method,body,label:describe(path,body as Record<string,unknown>),at:new Date().toISOString()}]);
+  const settle = () => {sending.delete(requestId);write(user,read(user).filter(item=>item.requestId!==requestId));};
+  try {
+    const response = await request(path,method,body);
+    // Something other than the CRM may answer 200 on its behalf.
+    if (!response || typeof response!=='object' || !('data' in response)) throw new BusinessError(0,'Unexpected response from the CRM.');
+    settle();
+    return response;
+  } catch (error) {
+    if (provesUnsaved(error,repeated)) settle();
+    else {sending.delete(requestId);publish();}
+    throw error;
+  }
+}
+export const finish = (item:Pending) => sendPosting(item.path,item.method,item.body as {requestId:string});
+
+/// Drops an entry after asking the server about it. Returns false when it had
+/// been recorded after all.
+export async function discard(item:Pending) {
+  const user = owner;
+  const response = await request('/erp/requests/'+encodeURIComponent(item.requestId)) as {data?:{committed?:unknown}}|null;
+  if (typeof response?.data?.committed!=='boolean') throw new BusinessError(0,'Unexpected response from the CRM.');
+  if (user) write(user,read(user).filter(other=>other.requestId!==item.requestId));
+  return !response.data.committed;
+}

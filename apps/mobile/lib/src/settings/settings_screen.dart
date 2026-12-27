@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/api_exception.dart';
 import '../auth/auth_controller.dart';
+import '../auth/screens/account_security_screen.dart';
 import '../common/widgets/app_shell.dart';
 import '../common/widgets/async_view.dart';
 import '../common/widgets/unsaved_changes.dart';
@@ -44,7 +45,10 @@ class BusinessSettings {
 }
 
 final settingsProvider = FutureProvider<BusinessSettings>((ref) async {
-  final body = await ref.watch(apiClientProvider).record('/erp/settings');
+  final body = await ref
+      .watch(accountClientProvider)
+      .client
+      .record('/erp/settings');
   return BusinessSettings.fromJson(body);
 });
 
@@ -128,7 +132,10 @@ class _SettingsFormState extends ConsumerState<_SettingsForm> {
 
   Future<void> _save() async {
     if (_name.text.trim().isEmpty) {
-      showApiError(context, _Problem('The business name is required.'));
+      showApiError(
+        context,
+        ApiException.local('The business name is required.'),
+      );
       return;
     }
     setState(() {
@@ -225,35 +232,15 @@ class _SettingsFormState extends ConsumerState<_SettingsForm> {
             ),
           ),
           const SizedBox(height: 8),
-          // Password and authenticator changes revoke every session, which is
-          // disruptive on a shared factory phone, so they stay on the web app.
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: theme.colorScheme.surfaceContainerHighest,
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(
-                  Icons.lock_outline,
-                  size: 18,
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'Change your password, replace your authenticator or '
-                    'regenerate recovery codes from the web workspace. Those '
-                    'actions sign you out of every device.',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-              ],
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.lock_outline),
+            title: const Text('Account security'),
+            subtitle: const Text('Password, recovery codes and devices'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.push<void>(
+              context,
+              MaterialPageRoute(builder: (_) => const AccountSecurityScreen()),
             ),
           ),
           const SizedBox(height: 24),
@@ -292,31 +279,6 @@ class _SettingsFormState extends ConsumerState<_SettingsForm> {
       ),
     ),
   );
-}
-
-class _Problem implements ApiException {
-  _Problem(this.message);
-
-  @override
-  final String message;
-  @override
-  int get statusCode => 0;
-  @override
-  String get code => 'INCOMPLETE_FORM';
-  @override
-  String? get requestId => null;
-  @override
-  Map<String, List<String>> get fieldErrors => const {};
-  @override
-  bool get isUnauthorized => false;
-  @override
-  bool get isConflict => false;
-  @override
-  bool get isValidation => true;
-  @override
-  bool get isTransient => false;
-  @override
-  bool get isNetworkFailure => false;
 }
 
 /// Shows the installed build so a bug report can name it. The lookup itself

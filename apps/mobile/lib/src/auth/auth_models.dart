@@ -6,6 +6,7 @@ class Identity {
     required this.displayName,
     required this.role,
     required this.isActive,
+    this.mustChangePassword = false,
   });
 
   final String id;
@@ -13,6 +14,10 @@ class Identity {
   final String displayName;
   final String role;
   final bool isActive;
+
+  /// The password was set by an administrator, and nothing else is allowed
+  /// until this person has replaced it.
+  final bool mustChangePassword;
 
   bool get isSuperAdmin => role == 'SUPER_ADMIN';
 
@@ -22,6 +27,7 @@ class Identity {
     displayName: json['displayName'] as String? ?? '',
     role: json['role'] as String? ?? '',
     isActive: json['isActive'] as bool? ?? false,
+    mustChangePassword: json['mustChangePassword'] as bool? ?? false,
   );
 }
 
@@ -94,5 +100,27 @@ class AuthSession {
     identity: Identity.fromJson(
       (json['data'] as Map?)?.cast<String, dynamic>() ?? const {},
     ),
+  );
+}
+
+/// A place this account is signed in.
+class DeviceSession {
+  const DeviceSession({
+    required this.id,
+    required this.isPhone,
+    required this.createdAt,
+    required this.isCurrent,
+  });
+
+  final String id;
+  final bool isPhone;
+  final DateTime createdAt;
+  final bool isCurrent;
+
+  factory DeviceSession.fromJson(Map<String, dynamic> json) => DeviceSession(
+    id: json['id'] as String,
+    isPhone: json['clientType'] == 'NATIVE',
+    createdAt: DateTime.parse(json['createdAt'] as String),
+    isCurrent: json['current'] as bool? ?? false,
   );
 }

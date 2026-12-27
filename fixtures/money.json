@@ -1,0 +1,18 @@
+{
+  "about": "How every client must read and show an amount from the API. Run by the web and Flutter test suites, so the two cannot drift.",
+  "shown": {
+    "0": "PKR 0.00",
+    "450": "PKR 450.00",
+    "310.5": "PKR 310.50",
+    "999": "PKR 999.00",
+    "1000": "PKR 1,000.00",
+    "5200.00": "PKR 5,200.00",
+    "-2000.00": "PKR -2,000.00",
+    "-0.10": "PKR -0.10",
+    "1234567.89": "PKR 1,234,567.89",
+    "123456789012.34": "PKR 123,456,789,012.34",
+    "9007199254740993.01": "PKR 9,007,199,254,740,993.01"
+  },
+  "refused": ["", " ", "abc", "NaN", "1e3", "1,000", "0x10", "1.", ".5", "--1", "+1"],
+  "unavailable": "Unavailable"
+}

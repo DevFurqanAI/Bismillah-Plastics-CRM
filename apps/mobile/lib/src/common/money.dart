@@ -1,5 +1,7 @@
 import 'package:decimal/decimal.dart';
 
+import '../api/api_exception.dart';
+
 /// Parsing and formatting for the API's monetary values.
 ///
 /// All amounts cross the wire as exact decimal strings in PKR. They are **not**
@@ -33,19 +35,23 @@ class Money {
     return '${negative ? '-' : ''}$buffer.${fraction.substring(0, 2)}';
   }
 
-  /// Parses an API amount. Returns zero for null or unparseable input rather
-  /// than throwing, so one malformed field cannot blank an entire screen.
-  static Decimal parse(String? raw) {
-    if (raw == null || raw.isEmpty) return Decimal.zero;
-    return Decimal.tryParse(raw) ?? Decimal.zero;
+  static final _wire = RegExp(r'^-?\d+(\.\d+)?$');
+
+  /// Parses an amount the API must send. A missing or malformed one throws: a
+  /// made-up zero looks like a real balance, and nobody would question it.
+  static Decimal parse(Object? raw) {
+    if (raw is! String || !_wire.hasMatch(raw)) throw unreadableFigure();
+    return Decimal.parse(raw);
   }
 
-  /// Parses an optional amount, preserving null. The API returns null for
-  /// figures it cannot compute honestly — show "unavailable", never zero.
-  static Decimal? parseNullable(String? raw) {
-    if (raw == null || raw.isEmpty) return null;
-    return Decimal.tryParse(raw);
-  }
+  /// Parses an amount the API may leave null, which it does for figures it
+  /// cannot compute honestly — show "unavailable", never zero.
+  static Decimal? parseNullable(Object? raw) => raw == null ? null : parse(raw);
+
+  /// Reads what someone has typed so far. Blank and half-typed are zero, which
+  /// is right for a live total and wrong for anything from the server.
+  static Decimal typed(String text) =>
+      Decimal.tryParse(text.trim()) ?? Decimal.zero;
 
   /// "PKR 5,200.00" — identical to the web workspace. The web shows
   /// "Unavailable" for a null amount, so this does too.
@@ -72,3 +78,15 @@ class Money {
   /// separators, matching `^(0|[1-9][0-9]{0,11})(\.[0-9]{1,2})?$`.
   static String toRequest(Decimal amount) => amount.toStringAsFixed(2);
 }
+
+/// A figure the app cannot trust enough to show.
+ApiException unreadableFigure() => ApiException(
+  statusCode: 200,
+  code: 'UNEXPECTED_RESPONSE',
+  message:
+      'The CRM sent a figure this app could not read, so nothing is shown. '
+      'Update the app, or try again.',
+);
+
+/// Reads a whole number the API must send, as strictly as [Money.parse].
+int wholeNumber(Object? raw) => raw is int ? raw : throw unreadableFigure();

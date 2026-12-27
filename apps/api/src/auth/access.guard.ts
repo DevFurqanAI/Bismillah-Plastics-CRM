@@ -4,7 +4,7 @@ import { ApiError } from '../common/http/api-error.js';
 import { ACCESS, type AccessPolicy, type AuthenticatedRequest } from './access.decorators.js';
 import { hasPermissions, permissionsFor } from './access-policy.js';
 import { AuthService } from './auth.service.js';
-import { isNativeClient, readCredential, requireTrustedWrite } from './session.js';
+import { isNativeClient, readCredential, requireTrustedWrite, understandsSettlement } from './session.js';
 
 @Injectable()
 export class AccessGuard implements CanActivate {
@@ -15,8 +15,8 @@ export class AccessGuard implements CanActivate {
     const request = ctx.switchToHttp().getRequest<AuthenticatedRequest>();
     const response = ctx.switchToHttp().getResponse<{ setHeader(name: string, value: string): void }>();
     // Apply CSRF checks even on explicitly public controller writes (login/logout).
-    // A native client carries no ambient browser credential, so it is not subject to
-    // the CSRF threat model this check defends against and is exempt entirely.
+    // Only a native request without a browser session cookie is exempt: it carries
+    // no ambient credential for another site to ride on.
     if (!isNativeClient(request) && !['GET', 'HEAD', 'OPTIONS'].includes(request.method ?? '')) requireTrustedWrite(request);
     if (policy?.kind === 'public') return true;
     response.setHeader('Cache-Control', 'no-store');
@@ -27,6 +27,12 @@ export class AccessGuard implements CanActivate {
         (policy.permissions !== undefined && !hasPermissions(identity.data.role, policy.permissions))) {
       throw new ApiError('FORBIDDEN', 'Access denied.', 403);
     }
+    if (identity.data.mustChangePassword && !policy.temporaryPassword) {
+      throw new ApiError('PASSWORD_CHANGE_REQUIRED', 'Choose your own password before continuing.', 403);
+    }
+    // Signing in, account security and user administration stay available.
+    const business = policy.permissions?.some(name => !name.startsWith('account.') && !name.startsWith('users.'));
+    if (business && !understandsSettlement(request)) await this.auth.requireCurrentApp();
     request.identity = identity;
     return true;
   }

@@ -109,29 +109,30 @@ class _Statement extends StatelessWidget {
             padding: const EdgeInsets.all(16),
             child: Column(
               children: [
-                _line(context, 'Sales revenue', financial.sales),
-                _line(
-                  context,
-                  'Less: returns',
-                  financial.returns,
-                  negate: true,
-                ),
-                _line(
-                  context,
-                  'Less: discounts',
-                  financial.discounts,
-                  negate: true,
-                ),
+                // Already after returns and discounts, so those are stated
+                // below the statement and not deducted a second time.
+                _line(context, 'Net sales', financial.sales),
                 const Divider(height: 22),
                 _line(
                   context,
-                  'Cost of goods sold',
+                  'Estimated cost of goods sold',
                   financial.cogs,
                   negate: true,
                 ),
                 const Divider(height: 22),
-                _line(context, 'Gross profit', financial.gross, strong: true),
+                _line(
+                  context,
+                  'Estimated gross profit',
+                  financial.gross,
+                  strong: true,
+                ),
                 const Divider(height: 22),
+                _line(
+                  context,
+                  'Estimated inventory loss',
+                  financial.inventoryLoss,
+                  negate: true,
+                ),
                 _line(
                   context,
                   'Operating expenses',
@@ -139,7 +140,12 @@ class _Statement extends StatelessWidget {
                   negate: true,
                 ),
                 const Divider(height: 22),
-                _line(context, 'Net profit', financial.net, strong: true),
+                _line(
+                  context,
+                  'Estimated net profit',
+                  financial.net,
+                  strong: true,
+                ),
               ],
             ),
           ),
@@ -164,11 +170,19 @@ class _Statement extends StatelessWidget {
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    'Cost of goods sold cannot be calculated for this period '
-                    'because at least one item sold has no recorded unit cost. '
-                    'Gross and net profit are withheld rather than shown as a '
-                    'misleading figure. Enter cost prices on your products to '
-                    'see them.',
+                    financial.cogs == null
+                        ? 'Cost of goods sold cannot be calculated for this '
+                              'period because at least one item sold has no '
+                              'recorded unit cost. Gross and net profit are '
+                              'withheld rather than shown as a misleading '
+                              'figure. Enter cost prices on your products to '
+                              'see them.'
+                        : '${financial.uncostedLosses} stock loss entries '
+                              'have no recorded cost, so the loss and net '
+                              'profit are withheld. The known part is '
+                              '${Money.format(financial.inventoryLossKnown)}. '
+                              'Open the entry under Damaged stock to supply '
+                              'its cost.',
                     style: TextStyle(
                       fontSize: 12.5,
                       color: BrandColors.warning,
@@ -182,6 +196,11 @@ class _Statement extends StatelessWidget {
 
         const SizedBox(height: 16),
         Text(
+          'Net sales are after ${Money.format(financial.returns)} of returns '
+          'and reversals and ${Money.format(financial.discounts)} of discounts. '
+          'Costs are the standard unit costs saved when each entry was posted. '
+          'Inventory loss is damaged stock; do not enter it again as an '
+          'expense.\n\n'
           'Purchases of ${Money.format(financial.purchases)} in this period are '
           'stock, not an expense. They reach profit through cost of goods sold '
           'as the stock is sold.',

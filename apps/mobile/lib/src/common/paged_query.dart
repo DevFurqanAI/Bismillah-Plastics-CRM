@@ -112,8 +112,9 @@ class ListQuery {
   /// GET /erp/transactions — filtered by kind, with no active/inactive status.
   static const transactions = {'search', 'sort', 'direction'};
 
-  /// GET /sales/invoices and /sales/receipts — no search, no status.
-  static const sales = {'sort', 'direction'};
+  /// GET /sales/invoices and /sales/receipts. Their status is a document
+  /// state rather than active/inactive, so callers add it themselves.
+  static const sales = {'search', 'sort', 'direction'};
 
   /// GET /finished-stock — ordered by name, so a direction but no sort key.
   static const stock = {'search', 'status', 'direction'};

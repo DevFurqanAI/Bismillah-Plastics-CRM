@@ -29,6 +29,7 @@ export function navigation(access:{role:string;permissions:readonly string[]}) {
 const labels:Record<string,string>={
   '/account':'My profile','/security':'Account security','/transactions':'Transaction','/sales/receipts':'Invoice receipts','/sales/prices':'Customer prices',
   '/expense-categories':'Expense categories','/stock-adjustments':'Stock adjustments','/damaged-stock':'Damaged stock','/contributions':'Owner contributions','/withdrawals':'Owner withdrawals',
+  '/sales-returns':'Sales returns','/purchase-returns':'Purchase returns','/customer-refunds':'Customer refunds','/supplier-refunds':'Supplier refunds',
 };
 export function pageLabel(path:string, access:{role:string;permissions:readonly string[]}) {
   return Object.entries(labels).find(([key])=>path===key||path.startsWith(key+'/'))?.[1]

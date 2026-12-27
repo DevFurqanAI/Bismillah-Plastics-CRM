@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../auth/auth_controller.dart';
 import 'brand.dart';
+import 'submission_ui.dart';
 
 /// One navigable destination, gated on a permission the server enforces.
 class NavItem {
@@ -173,7 +174,12 @@ class AppShell extends ConsumerWidget {
         actions: actions,
       ),
       drawer: const _AppDrawer(),
-      body: body,
+      body: Column(
+        children: [
+          const UnconfirmedBanner(),
+          Expanded(child: body),
+        ],
+      ),
       floatingActionButton: floatingActionButton,
     );
   }

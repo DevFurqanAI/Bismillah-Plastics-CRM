@@ -212,6 +212,18 @@ class _DetailsState extends ConsumerState<_Details> {
           ),
         ],
 
+        if (widget.kind == MasterKind.customers) ...[
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: () => context.push('/customer-prices/${record.id}'),
+            icon: const Icon(Icons.sell_outlined),
+            label: const Text('Customer prices'),
+            style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(vertical: 14),
+            ),
+          ),
+        ],
+
         if (widget.canWrite) ...[
           const SizedBox(height: 24),
           OutlinedButton.icon(

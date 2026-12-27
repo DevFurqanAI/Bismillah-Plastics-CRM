@@ -4,18 +4,23 @@ export class BusinessError extends Error {
  readonly status:number;readonly fields:Record<string,string>;readonly code:string;
  constructor(status:number,message:string,fields:Record<string,string>={},code=''){super(message);this.status=status;this.fields=fields;this.code=code;}
 }
+/// Told when the server says this session or its access is no longer valid, so
+/// the app can check who is signed in instead of waiting for the next focus.
+let accessStale=()=>{};
+export const onAccessStale=(listener:()=>void)=>{accessStale=listener;};
 const record=(x:unknown):x is Record<string,unknown>=>typeof x==='object'&&x!==null&&!Array.isArray(x);
 export async function request(path:string,method='GET',body?:object,signal?:AbortSignal):Promise<unknown>{
  const timeout=new AbortController(),timer=setTimeout(()=>timeout.abort(),15000);
  const abort=()=>timeout.abort();signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();
  try{
-  const res=await fetch('/api/v1'+path,{method,credentials:'same-origin',cache:'no-store',signal:timeout.signal,headers:{Accept:'application/json',...(method==='GET'?{}:{'Content-Type':'application/json','X-BP-Request':'1'})},...(body?{body:JSON.stringify(body)}:{})});
+  const res=await fetch('/api/v1'+path,{method,credentials:'same-origin',cache:'no-store',signal:timeout.signal,headers:{Accept:'application/json','X-BP-Features':'settlement',...(method==='GET'?{}:{'Content-Type':'application/json','X-BP-Request':'1'})},...(body?{body:JSON.stringify(body)}:{})});
   const data:unknown=await res.json().catch(()=>null);
   if(!res.ok){
    const error=record(data)&&record(data.error)?data.error:{};
    const fields:Record<string,string>=Object.create(null);
    if(record(error.fieldErrors))for(const [key,value] of Object.entries(error.fieldErrors))if(Array.isArray(value)&&typeof value[0]==='string')fields[key]=value[0];
    const message=res.status===401?'Your session has expired. Sign in again.':res.status===403?'You do not have permission for this action.':res.status===409&&error.code==='STALE_RECORD'?'This record has changed. Reload it before saving again.':res.status===409&&error.code==='CONFLICT'?'This record conflicts with an existing entry.':res.status===409&&typeof error.message==='string'?error.message:res.status===409?'The operation conflicts with current data. Reload and retry.':res.status===404?'Record not found.':res.status===400?'Please correct the entered details.':'The service could not complete the request.';
+   if(['UNAUTHORIZED','ACCESS_CHANGED','PASSWORD_CHANGE_REQUIRED'].includes(String(error.code)))accessStale();
    throw new BusinessError(res.status,message,fields,typeof error.code==='string'?error.code:'');
   }
   return data;

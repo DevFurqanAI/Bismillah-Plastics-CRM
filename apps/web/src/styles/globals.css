@@ -280,6 +280,9 @@ kbd{padding:1px 5px;border:1px solid var(--line);border-radius:5px;color:var(--m
 .invoice-brand img{width:55px;height:55px;object-fit:contain}
 .invoice-brand p{margin:.2rem 0}
 .document-summary{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 0;font-weight:625}
+.document-party{white-space:pre-wrap;font-size:.87rem}
+td input{width:100%;min-width:90px;max-width:170px;padding:7px 9px;border:1px solid var(--line-strong,var(--line));border-radius:7px;background:var(--surface,#fff)}
+td input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .document-contact,.document-footer{color:var(--muted);font-size:.87rem;white-space:pre-wrap}
 .document-footer{border-top:1px solid var(--line);padding-top:8px}
 

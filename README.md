@@ -5,9 +5,9 @@ suppliers, sales invoicing and receipts, purchase bills, production, stock,
 expenses, account transfers, ledgers and reporting. It runs as one backend
 serving two clients — a React web workspace and a Flutter Android app.
 
-**Version 0.8.1-dev.1 — a development build.** It is not hardened for
-unattended production use; see [Deployment](#deployment) for what the production
-path does and does not cover.
+**Version 1.2.0-dev.1 — a development build.** See the
+[remediation register](docs/remediation.md) for what has been verified, the
+[draft release notes](docs/release-notes-1.2.0.md), and [Deployment](#deployment) before going live.
 
 ## Contents
 
@@ -16,7 +16,9 @@ path does and does not cover.
 | `apps/api` | NestJS 12 + Prisma 7 + PostgreSQL 18. Owns all business rules. |
 | `apps/web` | React 19 + Vite workspace, served same-origin with the API. |
 | `apps/mobile` | Flutter Android client. See [its README](apps/mobile/README.md). |
-| `openapi-v1.json` | The frozen API v1 contract. Regenerate with `npm run openapi:export`. |
+| `openapi-v1.json` | The API v1 contract. Regenerate with `npm run openapi:export`. Differences are in the [API changelog](docs/api-changelog.md). |
+| `fixtures` | Cases that the web and phone suites both run. |
+| `docs/operations.md` | Release order, backup, restore and monitoring. |
 
 The API is the only thing that writes to the database. Both clients talk to it
 over the same HTTP contract, and three test suites assert they stay in step with
@@ -55,17 +57,25 @@ skipped. `auth:bootstrap` prints the enrolment details once.
 
 ```bash
 npm run check        # typecheck + build + tests for api and web
-npm test             # 41 api + 23 web tests
-npm run db:status    # migration state
+npm test             # api and web tests, no database needed
+npm run test:db:isolated -w @bp/api    # database tests, on throwaway clusters
+npm run db:status    # migration state of the database in .env
 ```
 
-For the mobile client, `flutter analyze` and `flutter test` (45 tests) from
+For the mobile client, `flutter analyze` and `flutter test` from
 `apps/mobile`.
 
-Database-backed suites run against a dedicated test database and never touch
-real business data: `npm run auth:test:deploy` then `npm run auth:test:db`. They
-assert the local test database by name and refuse to run anywhere else, which is
-also why the account bootstrap needs an explicit opt-in to reach a remote one.
+`test:db:isolated` starts its own PostgreSQL servers on this computer, creates
+them from the migrations and deletes them afterwards, so it cannot reach an
+existing database. It needs the PostgreSQL programs (set `PG_BIN` if they are not
+found) and also runs the real phone client when Flutter is installed. Add a word
+to run part of it: `npm run test:db:isolated -w @bp/api -- finance`.
+
+The older route, a fixed local test database, still works:
+`npm run auth:test:deploy` then `npm run auth:test:db`.
+
+**`npm run db:deploy`, `db:test`, `dev:api` and `auth:bootstrap` use whatever
+database `apps/api/.env` names.** Check it first.
 
 ## Conventions worth knowing before changing code
 
@@ -121,6 +131,8 @@ otherwise. Nothing falls back to a development value.
 | `PORT` | Defaults to `4000`. |
 | `DB_STATEMENT_TIMEOUT_MS` | Per-statement cap. Defaults to 2000 locally and 15000 in production, since a managed database across a network can spend much of a 2s budget on the round trip. |
 | `DB_CONNECT_TIMEOUT_MS` | Connection cap. Defaults to 2000 locally, 10000 in production. |
+| `MFA_ENCRYPTION_KEY` | Required: 64 hex characters, the same key for the life of the database. |
+| `TRUST_PROXY_HOPS` | Proxies in front of the API, default 0. See [operations](docs/operations.md#settings-that-matter). |
 
 With a managed Postgres, take the **session pooler** connection string (port
 5432): it gives a dedicated connection per client, so prepared statements work
@@ -143,7 +155,8 @@ name unchanged.
    `BOOTSTRAP_ALLOW_REMOTE=1 npm run auth:bootstrap`.
    Set `MFA_ENCRYPTION_KEY` on the host too, and never change it afterwards:
    it decrypts the stored authenticator secrets.
-3. Deploy the API with the variables above and confirm `GET /api/v1/health`.
+3. Deploy the API with the variables above and confirm that
+   `GET /api/v1/health/ready` returns 200. Always deploy the API before the web app.
 4. Set the rewrite destination in `apps/web/vercel.json`, deploy the web app,
    and set `ALLOWED_ORIGINS` to the resulting origin.
 5. Sign in over HTTPS and confirm the response carries `Secure` on the cookie.
@@ -152,7 +165,8 @@ name unchanged.
 
 ### Not in this release
 
-- No offline support and no write queue. Both clients require connectivity.
+- No offline support. Both clients require connectivity. An entry whose answer was
+  lost is kept until it is finished or discarded.
 - No push notifications or server-sent events; the clients poll, so data is
   fresh when a screen loads or is refreshed, not live.
 - No server-side PDF, CSV or Excel rendering. Exports are built client-side.

@@ -3,21 +3,23 @@ import { DateFilter,FilterBar,SearchInput } from '../../components/Filters';
 import { ActionLink,useRecordNavigate } from '../../app/record-navigation';
 import { useState } from 'react';
 import { useParams } from 'react-router';
-import { Button, Field, PageHeader, Panel, Status } from '../../components/ui';
+import { Button, Field, Notice, PageHeader, Panel, Status } from '../../components/ui';
 import { DocumentForm, IssueForm, ReversalForm } from '../erp/document-form';
 import { resource } from '../erp/api';
-import { businessDate, documentSort, listStatus, recordId, sortDirection } from '../../app/query-contract';
+import { Allocations, ChildTable, ReturnForm } from '../erp/Settlement';
+import { businessDate, documentSort, invoiceStatus, listStatus, receiptStatus, recordId, sortDirection } from '../../app/query-contract';
 import { Back, DateField, Document, Notes, Pager, Picker, PrintButton, Result, SaveStatus, Table, isoDay,
   labelKind, money, useLoad, useSave } from '../erp/shared';
 import * as api from './sales-api';
-import { balance, cents, decimal, quantity, todayKarachi } from './sales-model';
+import { cents, decimal, quantity, todayKarachi } from './sales-model';
 
-function saleStatus(row: api.Invoice) {
-  if (row.state === 'DRAFT') return 'Draft';
-  if (row.state === 'CANCELLED' || row.reversal) return 'Cancelled';
-  if (cents(row.received) === cents(row.total)) return 'Paid';
-  return cents(row.received)>0n ? 'Partially paid' : 'Issued';
-}
+const saleLabels:Record<api.Invoice['effectiveStatus'],string>={DRAFT:'Draft',CANCELLED:'Cancelled',REVERSED:'Reversed',REVERSAL:'Reversal',
+  PAID:'Paid',PARTIALLY_PAID:'Partially paid',UNPAID:'Unpaid'};
+/// Settled by credits or returns is not the same as money received.
+const saleStatus=(row:api.Invoice&{returnStatus?:string|null})=>row.returnStatus==='FULL'?'Returned'
+  :row.effectiveStatus==='PAID'&&Number(row.credited)>0?'Settled':saleLabels[row.effectiveStatus];
+const isUndone=(row:api.Invoice)=>['CANCELLED','REVERSED','REVERSAL'].includes(row.effectiveStatus);
+const owes=(row:api.Invoice)=>['PAID','PARTIALLY_PAID','UNPAID'].includes(row.effectiveStatus);
 
 export function SalesPage({mode}: {mode:'invoices'|'new'|'invoice'|'prices'|'stock'|'movements'|'opening'|'receipts'|'receipt'}) {
   const params=useParams();
@@ -34,17 +36,22 @@ export function SalesPage({mode}: {mode:'invoices'|'new'|'invoice'|'prices'|'sto
 }
 
 function SalesList({receipts}: {receipts:boolean}) {
-  const [{party:customer,from,to,page,size,sort:column,direction},set]=useListState({party:'',from:'',to:'',page:1,size:20,sort:'date',direction:'desc'},
-    {party:recordId,from:businessDate,to:businessDate,sort:documentSort,direction:sortDirection});
-  const sort={sort:['number','date','amount'].includes(column)?column:'date',direction:direction==='asc'?'asc' as const:'desc' as const};
+  const [{party:customer,search,status,from,to,page,size,sort:column,direction},set]=useListState({party:'',search:'',status:'',from:'',to:'',page:1,size:20,sort:'date',direction:'desc'},
+    {party:recordId,status:receipts?receiptStatus:invoiceStatus,from:businessDate,to:businessDate,sort:documentSort,direction:sortDirection});
+  const sort={search,status,sort:['number','date','amount'].includes(column)?column:'date',direction:direction==='asc'?'asc' as const:'desc' as const};
   const onSort=(sortColumn:string)=>set({sort:sortColumn,direction:sortColumn===sort.sort&&sort.direction==='desc'?'asc':'desc',page:1});
   const key=JSON.stringify([receipts,customer,from,to,page,size,sort]);
   const change=(number:number,pageSize:number)=>set({page:number,size:pageSize});
-  const filtered=!!(customer||from||to);
+  const filtered=!!(customer||search||status||from||to);
   return <section><PageHeader title={receipts?'Invoice receipts':'Sales invoices'} actions={receipts
     ? <ActionLink variant="primary" to="/customer-payments">Customer payments</ActionLink>
-    : <><ActionLink to="/sales/prices">Customer prices</ActionLink><ActionLink variant="primary" to="/sales/new">New invoice</ActionLink></>}/>
-    <Panel><FilterBar active={!!(customer||from||to)} onClear={()=>set({party:'',from:'',to:'',page:1})}>
+    : <><ActionLink to="/sales-returns">Returns</ActionLink><ActionLink to="/sales/prices">Customer prices</ActionLink><ActionLink variant="primary" to="/sales/new">New invoice</ActionLink></>}/>
+    <Panel><FilterBar active={filtered} onClear={()=>set({party:'',search:'',status:'',from:'',to:'',page:1})}>
+      <SearchInput placeholder="Number, customer or notes…" value={search} onChange={search=>set({search,page:1})}/>
+      <label className="ui-field">Status<select value={status} onChange={e=>set({status:e.target.value,page:1})}><option value="">All</option>
+        {receipts?<><option value="ACTIVE">Recorded</option><option value="REVERSED">Reversed</option></>
+          :<><option value="OPEN">Awaiting payment</option>{Object.entries(saleLabels).map(([value,label])=><option key={value} value={value}>{label}</option>)}</>}
+      </select></label>
       <Picker source="customers" label="Customer filter" value={customer} onChange={party=>set({party,page:1})} all optional/>
       <DateFilter from={from} to={to} onChange={(from,to)=>set({from,to,page:1})}/>
     </FilterBar>
@@ -54,7 +61,7 @@ function SalesList({receipts}: {receipts:boolean}) {
   </section>;
 }
 type ListArgs = [number,number,string,string,string];
-type SalesRowsProps={args:ListArgs;keyValue:string;filtered:boolean;change:(page:number,size:number)=>void;sort:{sort:string;direction:'asc'|'desc'};onSort:(column:string)=>void};
+type SalesRowsProps={args:ListArgs;keyValue:string;filtered:boolean;change:(page:number,size:number)=>void;sort:{sort:string;direction:'asc'|'desc';search:string;status:string};onSort:(column:string)=>void};
 function ReceiptRows({args,keyValue,filtered,change,sort,onSort}: SalesRowsProps) {
   const load=useLoad(s=>api.listReceipts(...args,s,sort),keyValue);
   return <Result load={load}>{result=><><Table rows={result.data} rowHref={r=>'/sales/receipts/'+r.id} sort={sort.sort} direction={sort.direction} onSort={onSort}
@@ -74,41 +81,47 @@ function InvoiceRows({args,keyValue,filtered,change,sort,onSort}: SalesRowsProps
     emptyAction={<ActionLink variant="primary" to="/sales/new">New invoice</ActionLink>} columns={[
     {key:'ref',label:'Invoice',sort:'number',render:r=>'INV-'+r.number},
     {key:'party',label:'Customer',render:r=>r.customerName}, {key:'date',label:'Date',sort:'date',render:r=>isoDay(r.date)},
-    {key:'status',label:'Status',render:r=><Status tone={saleStatus(r)==='Paid'?'success':(r.state==='CANCELLED'||r.reversal)?'warning':'neutral'}>{saleStatus(r)}</Status>},
+    {key:'status',label:'Status',render:r=><Status tone={r.effectiveStatus==='PAID'?'success':isUndone(r)?'warning':'neutral'}>{saleStatus(r)}</Status>},
     {key:'total',label:'Total',sort:'amount',render:r=>money(r.total)},
-    {key:'due',label:'Outstanding',render:r=>r.state==='POSTED'&&!r.reversal?money(balance(r.total,r.received)):'—'},
+    {key:'due',label:'Outstanding',render:r=>owes(r)?money(r.outstanding):'—'},
   ]}/><Pager meta={result.meta} change={change}/></>}</Result>;
 }
 
 function InvoiceDetail({id}: {id:string}) {
   const load=useLoad(s=>api.getInvoice(id,s),id);
   return <section><PageHeader title={load.data?'Invoice INV-'+load.data.number:'Sales invoice'}
-    actions={<><Back to="/sales" label="Invoices"/>{load.data&&<PrintButton label="Print invoice"/>}</>}/>
+    actions={<><Back to="/sales" label="Invoices"/>{load.data&&<PrintButton/>}</>}/>
     <Result load={load}>{row=><>
-      <Document title={'Sales invoice INV-'+row.number}><div className="document-summary"><span>{row.customerName}</span><span>{isoDay(row.date)}</span><Status>{saleStatus(row)}</Status></div>
+      <Document title={'Sales invoice INV-'+row.number} issued={row.state==='POSTED'?row.issuedAs:undefined}><div className="document-summary"><span>{row.customerName}</span><span>{isoDay(row.date)}</span><Status>{saleStatus(row)}</Status></div>
         <Table rows={row.lines} columns={[
           {key:'product',label:'Product',render:r=>r.productName},
           {key:'quantity',label:'Quantity',render:r=>r.cansPerBundle?`${r.quantity} bundles × ${r.cansPerBundle}`:r.quantity},
+          ...(row.returns.length?[{key:'returned',label:'Returned',render:(r:api.Line)=>r.returned}]:[]),
           {key:'rate',label:'Unit rate',render:r=>money(r.rate)}, {key:'amount',label:'Amount',render:r=>money(r.total)},
         ]}/>
         <dl className="checks sales-totals"><div><dt>Subtotal</dt><dd>{money(row.subtotal??row.total)}</dd></div>
           <div><dt>Discount</dt><dd>{money(row.discount)}</dd></div><div><dt>Charges</dt><dd>{money(row.charges)}</dd></div>
           <div><dt>Total</dt><dd>{money(row.total)}</dd></div><div><dt>Received</dt><dd>{money(row.received)}</dd></div>
-          {row.state==='POSTED'&&!row.reversal&&<div><dt>Outstanding</dt><dd>{money(balance(row.total,row.received))}</dd></div>}
+          {Number(row.credited)>0&&<div><dt>Settled by payments on account, credits and returns</dt><dd>{money(row.credited)}</dd></div>}
+          {owes(row)&&<div><dt>Outstanding</dt><dd>{money(row.outstanding)}</dd></div>}
         </dl>
         {row.notes&&<p>{row.notes}</p>}
         {row.cancellationReason&&<p>Cancellation reason: {row.cancellationReason}</p>}
-        {row.reversal&&<p>Cancelled via reversal INV-{row.reversal.number}.</p>}
+        {row.reversal&&<ActionLink to={'/sales/invoices/'+row.reversal.id}>Reversed by INV-{row.reversal.number}</ActionLink>}
+        {row.reversesId&&<ActionLink to={'/sales/invoices/'+row.reversesId}>Original invoice</ActionLink>}
       </Document>
       {row.receipts.length>0&&<Panel title="Receipts"><Table rows={row.receipts} rowHref={r=>'/sales/receipts/'+r.id} columns={[
         {key:'number',label:'Receipt',render:r=>'REC-'+r.number},
         {key:'date',label:'Date',render:r=>isoDay(r.date)},{key:'amount',label:'Amount',render:r=>money(r.amount)},
         {key:'account',label:'Account',render:r=>r.account?.name??r.method},{key:'status',label:'Status',render:r=>r.reversedOn?'Reversed':'Recorded'},
       ]}/></Panel>}
+      <Allocations rows={row.allocations} side="source" done={load.retry}/>
+      <ChildTable title="Returns" rows={row.returns} prefix="SRN"/>
       {row.state==='DRAFT'&&<IssueForm verb="Issue invoice" saved="Invoice issued." post={body=>resource('/sales/invoices/'+id+'/issue','POST',body)} done={load.retry}/>}
-      {row.state==='POSTED'&&!row.reversal&&cents(row.received)<cents(row.total)&&<ReceiptForm invoice={row} done={load.retry}/>}
-      {!row.reversal&&row.state!=='CANCELLED'&&cents(row.received)===0n&&<ReversalForm label={row.state==='DRAFT'?'Cancel draft':'Cancel invoice and return stock'}
-        saved={row.state==='DRAFT'?'Draft cancelled.':'Invoice cancelled and stock returned.'} post={body=>resource('/sales/invoices/'+id+'/cancel','POST',body)} done={load.retry}/>}
+      {row.acceptsPayment&&<ReceiptForm invoice={row} done={load.retry}/>}
+      {row.acceptsReturn&&<ReturnForm key={row.returns.map(r=>r.id+r.reversed).join()} purchase={false} path={'/sales/invoices/'+id} lines={row.lines} done={load.retry}/>}
+      {row.reversible&&<ReversalForm label={row.state==='DRAFT'?'Cancel draft':'Reverse invoice and return stock'}
+        saved={row.state==='DRAFT'?'Draft cancelled.':'Invoice reversed and stock returned.'} post={body=>resource('/sales/invoices/'+id+'/cancel','POST',body)} done={load.retry}/>}
     </>}</Result>
   </section>;
 }
@@ -131,14 +144,15 @@ function ReceiptForm({invoice,done}: {invoice:api.Invoice;done:()=>void}) {
 function ReceiptDetail({id}: {id:string}) {
   const load=useLoad(s=>api.getReceipt(id,s),id);
   return <section><PageHeader title="Customer receipt" actions={<><Back to="/sales/receipts" label="Invoice receipts"/>{load.data&&<PrintButton/>}</>}/>
-    <Result load={load}>{r=><><Document title={'Customer receipt REC-'+r.number}>
+    <Result load={load}>{r=><><Document title={'Customer receipt REC-'+r.number} issued={r.issuedAs}>
       <dl className="checks"><div><dt>Customer</dt><dd>{r.invoice?.customerName}</dd></div>
         <div><dt>Invoice</dt><dd><ActionLink to={'/sales/invoices/'+r.invoiceId}>INV-{r.invoice?.number}</ActionLink></dd></div>
         <div><dt>Date</dt><dd>{isoDay(r.date)}</dd></div><div><dt>Amount</dt><dd>{money(r.amount)}</dd></div>
         <div><dt>Account</dt><dd>{r.account?.name??r.method}</dd></div><div><dt>Reference</dt><dd>{r.reference||'—'}</dd></div>
         {r.reversedOn&&<div><dt>Reversed</dt><dd>{isoDay(r.reversedOn)} · {r.reversalReason}</dd></div>}
       </dl>{r.notes&&<p>{r.notes}</p>}
-    </Document>{r.accountId&&!r.reversedOn&&<ReversalForm label="Reverse receipt" saved="Receipt reversed." post={body=>resource('/sales/receipts/'+id+'/reverse','POST',body)} done={load.retry}/>}</>}</Result>
+    </Document>{!r.reversedOn&&!r.accountId&&<Notice>This receipt was recorded before payment accounts existed, so reversing it changes no account balance.</Notice>}
+      {!r.reversedOn&&<ReversalForm label="Reverse receipt" saved="Receipt reversed." post={body=>resource('/sales/receipts/'+id+'/reverse','POST',body)} done={load.retry}/>}</>}</Result>
   </section>;
 }
 
@@ -182,9 +196,10 @@ function Opening() {
 }
 
 function Movements({id}: {id:string}) {
-  const [{page,size},set]=useListState({page:1,size:20});
-  const load=useLoad(s=>api.listMovements(id,page,size,s),id+'/'+page+'/'+size);
-  return <section><PageHeader title="Stock movements" actions={<Back to="/finished-stock" label="Inventory"/>}/><Panel><Result load={load}>{result=><>
+  const [{from,to,page,size},set]=useListState({from:'',to:'',page:1,size:20},{from:businessDate,to:businessDate});
+  const load=useLoad(s=>api.listMovements(id,page,size,s,{from,to}),[id,from,to,page,size].join('/'));
+  return <section><PageHeader title="Stock movements" actions={<Back to="/finished-stock" label="Inventory"/>}/><Panel><FilterBar active={!!(from||to)} onClear={()=>set({from:'',to:'',page:1})}>
+    <DateFilter from={from} to={to} onChange={(from,to)=>set({from,to,page:1})}/></FilterBar><Result load={load}>{result=><>
     <Table rows={result.data} rowHref={r=>r.invoiceId?'/sales/invoices/'+r.invoiceId:r.transactionId?'/transactions/'+r.transactionId:undefined} rowLabel={r=>labelKind(r.kind)+' on '+isoDay(r.date)}
       emptyTitle="No stock movements" emptyDescription="Production, sales, adjustments and damage for this product will be listed here." columns={[
       {key:'date',label:'Date',render:r=>isoDay(r.date)}, {key:'kind',label:'Movement',render:r=>labelKind(r.kind)},

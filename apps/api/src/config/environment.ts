@@ -47,6 +47,18 @@ function readPort(value: string | undefined): number {
   return port;
 }
 
+/// How many reverse proxies sit in front of the API.
+///
+/// Sign-in throttling counts by client address, which behind a proxy comes
+/// from X-Forwarded-For. Trusting that header without a proxy would let a
+/// caller pick its own address, so the default is to trust nothing.
+function readProxyHops(value: string | undefined): number {
+  if (!value?.trim()) return 0;
+  const hops = Number(value.trim());
+  if (!Number.isInteger(hops) || hops < 0 || hops > 5) throw new Error('Invalid TRUST_PROXY_HOPS configuration');
+  return hops;
+}
+
 export function readEnvironment(env: NodeJS.ProcessEnv = process.env) {
   const mode = env.NODE_ENV ?? 'development';
   if (!['development', 'test', 'production'].includes(mode)) throw new Error('Invalid NODE_ENV');
@@ -57,7 +69,7 @@ export function readEnvironment(env: NodeJS.ProcessEnv = process.env) {
   if (mode !== 'production') {
     return { databaseUrl, mode, host: '127.0.0.1', port: 4000,
       allowedOrigins: ['http://127.0.0.1:5173', 'http://127.0.0.1:4173'],
-      secureCookie: false, cookieName: 'bp_dev_session' } as const;
+      secureCookie: false, cookieName: 'bp_dev_session', proxyHops: 0 } as const;
   }
 
   // Production states everything explicitly. Nothing here falls back to a
@@ -69,5 +81,5 @@ export function readEnvironment(env: NodeJS.ProcessEnv = process.env) {
     allowedOrigins: readAllowedOrigins(env.ALLOWED_ORIGINS),
     // Served only over TLS, so the cookie carries Secure and a name that cannot
     // be confused with a development one.
-    secureCookie: true, cookieName: 'bp_session' } as const;
+    secureCookie: true, cookieName: 'bp_session', proxyHops: readProxyHops(env.TRUST_PROXY_HOPS) } as const;
 }

@@ -1,5 +1,6 @@
 import '../api/api_client.dart';
 import '../api/api_exception.dart';
+import '../api/session_store.dart';
 import 'auth_models.dart';
 
 /// Wraps the /auth endpoints. Holds no state; the controller owns that.
@@ -81,6 +82,48 @@ class AuthRepository {
     return DateTime.tryParse(body['expiresAt'] as String? ?? '')?.toUtc() ??
         DateTime.now().toUtc();
   }
+
+  /// Replaces the password. The server then ends every session, this one too.
+  Future<void> changePassword({
+    required String password,
+    required String nextPassword,
+    required String code,
+  }) => _client.post(
+    '/auth/password/change',
+    body: {'password': password, 'nextPassword': nextPassword, 'code': code},
+  );
+
+  Future<int> recoveryCodesLeft() async =>
+      (await _client.get('/auth/recovery'))['remaining'] as int? ?? 0;
+
+  /// Issues new recovery codes, shown once, and a replacement session: the
+  /// server ends the old one along with every other device's.
+  Future<(List<String>, StoredSession)> generateRecoveryCodes({
+    required String password,
+    required String code,
+  }) async {
+    final body = await _client.post(
+      '/auth/recovery/generate',
+      body: {'password': password, 'code': code},
+    );
+    return (
+      (body['codes'] as List).cast<String>(),
+      StoredSession(
+        token: body['token'] as String,
+        expiresAt: DateTime.parse(body['expiresAt'] as String).toUtc(),
+      ),
+    );
+  }
+
+  Future<List<DeviceSession>> sessions() async =>
+      ((await _client.get('/auth/sessions'))['data'] as List)
+          .whereType<Map>()
+          .map((row) => DeviceSession.fromJson(row.cast<String, dynamic>()))
+          .toList();
+
+  Future<void> endSession(String id) => _client.delete('/auth/sessions/$id');
+
+  Future<void> endOtherSessions() => _client.delete('/auth/sessions');
 
   /// Revokes the presented token. Safe to call with an already-dead token.
   Future<void> logout() async {

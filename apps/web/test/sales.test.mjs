@@ -15,7 +15,7 @@ test('business date follows Karachi midnight and sales navigation checks permiss
  assert.equal(todayKarachi(new Date('2026-12-25T19:00:00Z')),'2026-12-26');const access={role:'OWNER',permissions:['sales.read','stock.read']};assert.ok(navigation(access).some(x=>x.path==='/sales'));assert.equal(pageLabel('/sales/invoices/123',access),'Invoices');assert.equal(pageLabel('/finished-stock/opening',access),'Inventory');assert.equal(navigation({role:'UNKNOWN',permissions:access.permissions}).some(x=>x.path==='/sales'),false);
 });
 test('transaction API preserves request keys, sends CSRF, rejects malformed data and does not auto-retry',async()=>{
- const old=globalThis.fetch;let calls=[];const invoice={id:'id',number:1,customerId:'customer',state:'POSTED',customerName:'Customer',date:'2026-12-25',total:'8.77',received:'0.3',notes:'',lines:[],receipts:[]};
+ const old=globalThis.fetch;let calls=[];const invoice={id:'id',number:1,customerId:'customer',state:'POSTED',customerName:'Customer',date:'2026-12-25',total:'8.77',received:'0.3',notes:'',lines:[],receipts:[],returns:[],allocations:[],credited:'0'};
  try{globalThis.fetch=async(url,init)=>{calls.push({url,init});return Response.json({data:invoice});};const payload=invoicePayload(draft,'key');assert.equal((await postInvoice(payload)).id,'id');assert.equal((await getInvoice('id')).total,'8.77');assert.equal(calls[0].init.credentials,'same-origin');assert.equal(calls[0].init.headers['X-BP-Request'],'1');assert.equal(JSON.parse(calls[0].init.body).requestId,'key');
  globalThis.fetch=async()=>Response.json({data:{...invoice,total:8.77}});await assert.rejects(getInvoice('id'));
  globalThis.fetch=async()=>Response.json({data:null});assert.equal(await getPrice('c','p'),null);

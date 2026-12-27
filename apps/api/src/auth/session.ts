@@ -4,7 +4,10 @@ import { readEnvironment } from '../config/environment.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
 export const SESSION_SECONDS = 8 * 60 * 60;
+/// A native session lapses after 30 days without renewal, and never outlives
+/// 90 days from the password and MFA check that created it.
 export const NATIVE_SESSION_SECONDS = 30 * 24 * 60 * 60;
+export const NATIVE_ABSOLUTE_SECONDS = 90 * 24 * 60 * 60;
 /// The development cookie name, kept as a constant because the OpenAPI
 /// document and the local test suite both refer to it by name. Production uses
 /// its own name from configuration — see sessionCookieName.
@@ -30,37 +33,69 @@ export function writeSessionCookie(res: ServerResponse, token?: string): void {
   if (secureCookie) attributes.splice(2, 0, 'Secure');
   res.setHeader('Set-Cookie', `${cookieName}=${token ?? ''}; ${attributes.join('; ')}`);
 }
-// Native (Flutter) clients self-identify with this header on every request, including login.
-// They carry no ambient browser credential, so they are not subject to the CSRF threat model
-// the Origin/custom-header check defends against, and are exempt from it entirely.
-export const isNativeClient = (req: IncomingMessage): boolean => req.headers['x-bp-client'] === 'native';
+export type Client = 'web' | 'native';
+export type Credential = { token: string; client: Client };
+const hasSessionCookie = (req: IncomingMessage): boolean =>
+  (req.headers.cookie ?? '').split(';').some(value => value.trim().startsWith(sessionCookieName() + '='));
+/// Native (Flutter) clients identify themselves with this header on every
+/// request, including login. The header is only a claim: a request carrying a
+/// browser session cookie is a browser request whatever it says, because the
+/// cookie is the ambient credential the CSRF check exists to protect.
+export const isNativeClient = (req: IncomingMessage): boolean => req.headers['x-bp-client'] === 'native' && !hasSessionCookie(req);
+/// Whether the caller declares that it understands records introduced in 1.2:
+/// returns, refunds, allocations and inventory loss. Released phone apps, and
+/// browser tabs left open across the upgrade, do not send this.
+export const understandsSettlement = (req: IncomingMessage): boolean =>
+  String(req.headers['x-bp-features'] ?? '').split(',').some(value => value.trim() === 'settlement');
 export function readBearerToken(req: IncomingMessage): string | undefined {
   const header = req.headers.authorization;
   if (typeof header !== 'string' || !header.startsWith('Bearer ')) return undefined;
   const token = header.slice('Bearer '.length).trim();
   return TOKEN_PATTERN.test(token) ? token : undefined;
 }
-// Cookie first (web), falling back to a bearer token (native). A request should only ever
-// present one of the two, but a cookie takes precedence if somehow both are sent.
-export const readCredential = (req: IncomingMessage): string | undefined => readSessionCookie(req) ?? readBearerToken(req);
+/// The one credential a request presents, tagged with the kind of session it
+/// must belong to. Sending both kinds is refused rather than ranked: there is
+/// no legitimate client that does it, and picking one would hide a mistake.
+export function readCredential(req: IncomingMessage): Credential | undefined {
+  const cookie = hasSessionCookie(req);
+  if (cookie && req.headers.authorization !== undefined) {
+    throw new ApiError('AMBIGUOUS_CREDENTIALS', 'Send either a session cookie or a bearer token, not both.', 400);
+  }
+  const token = cookie ? readSessionCookie(req) : readBearerToken(req);
+  return token ? { token, client: cookie ? 'web' : 'native' } : undefined;
+}
 export function requireTrustedWrite(req: IncomingMessage): void {
   const origins: readonly string[] = readEnvironment().allowedOrigins;
   if (typeof req.headers.origin !== 'string' || !origins.includes(req.headers.origin) || req.headers['x-bp-request'] !== '1') {
     throw new ApiError('FORBIDDEN', 'Access denied.', 403);
   }
 }
-export class LoginLimiter {
+type Limits = readonly (readonly [key: string, max: number])[];
+/// Counts attempts per key inside a fixed window.
+///
+/// Process-local by design: the API is deployed as a single instance. Running
+/// several would multiply each limit by the instance count.
+export class AttemptWindow {
   private start = 0;
-  private total = 0;
-  private active = 0;
   private readonly counts = new Map<string, number>();
-  enter(email: string, now = Date.now()): () => void {
-    if (now - this.start >= 60_000 || now < this.start) { this.start = now; this.total = 0; this.counts.clear(); }
-    const key = tokenHash(email);
-    const count = this.counts.get(key) ?? 0;
-    if (this.total >= 20 || count >= 5 || this.active >= 2) throw new ApiError('RATE_LIMITED', 'Too many login attempts. Try again shortly.', 429);
-    this.total++; this.active++; this.counts.set(key, count + 1);
-    let released = false;
-    return () => { if (!released) { released = true; this.active--; } };
+  constructor(private readonly windowMs = 60_000) {}
+  /// Refuses when any key has used up its limit. Records nothing.
+  /// Keys are hashed so addresses and emails are not held in memory.
+  check(limits: Limits, now = Date.now()): void {
+    if (now - this.start >= this.windowMs || now < this.start) { this.start = now; this.counts.clear(); }
+    if (this.counts.size > 50_000 || limits.some(([key, max]) => (this.counts.get(tokenHash(key)) ?? 0) >= max)) {
+      throw new ApiError('RATE_LIMITED', 'Too many attempts. Try again shortly.', 429);
+    }
+  }
+  /// Records one attempt against every key, or refuses without recording any.
+  hit(limits: Limits, now = Date.now()): void {
+    this.check(limits, now);
+    for (const [name] of limits) { const key = tokenHash(name); this.counts.set(key, (this.counts.get(key) ?? 0) + 1); }
   }
 }
+/// Five tries a minute for one account from one address, ten for the account
+/// from anywhere, thirty for the address across all accounts. There is no
+/// global quota: one used to let a stranger lock everybody out of sign-in.
+/// The same limits apply whether or not the account exists.
+export const signInLimits = (email: string, address: string) =>
+  [[`pair:${email}|${address}`, 5], [`account:${email}`, 10], [`address:${address}`, 30]] as const;

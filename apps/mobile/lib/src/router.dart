@@ -3,10 +3,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'auth/auth_controller.dart';
+import 'auth/screens/account_security_screen.dart';
 import 'auth/screens/login_screen.dart';
 import 'auth/screens/mfa_screen.dart';
 import 'auth/screens/splash_screen.dart';
 import 'common/screens/not_found_screen.dart';
+import 'common/widgets/submission_ui.dart';
 import 'dashboard/screens/dashboard_screen.dart';
 import 'masters/master_models.dart';
 import 'masters/screens/master_detail_screen.dart';
@@ -18,15 +20,19 @@ import 'registers/screens/register_list_screen.dart';
 import 'reports/profit_loss_screen.dart';
 import 'reports/reports_screen.dart';
 import 'sales/sales_repository.dart';
+import 'sales/screens/customer_prices_screen.dart';
 import 'sales/screens/inventory_screen.dart';
 import 'sales/screens/invoice_detail_screen.dart';
 import 'sales/screens/invoice_form_screen.dart';
 import 'sales/screens/invoice_list_screen.dart';
 import 'sales/screens/ledger_index_screen.dart';
 import 'sales/screens/ledger_screen.dart';
+import 'sales/screens/opening_stock_screen.dart';
+import 'sales/screens/receipt_screens.dart';
 import 'settings/settings_screen.dart';
 import 'transactions/screens/transaction_detail_screen.dart';
 import 'transactions/screens/transaction_list_screen.dart';
+import 'transactions/settlement_widgets.dart';
 import 'transactions/transaction_models.dart';
 
 final routerProvider = Provider<GoRouter>((ref) {
@@ -45,13 +51,23 @@ final routerProvider = Provider<GoRouter>((ref) {
       final location = routerState.matchedLocation;
 
       return switch (auth) {
-        AuthRestoring() => location == '/splash' ? null : '/splash',
+        AuthRestoring() ||
+        AuthUnconfirmed() => location == '/splash' ? null : '/splash',
         AuthSignedOut() => location == '/login' ? null : '/login',
         AuthAwaitingMfa() => location == '/mfa' ? null : '/mfa',
+        AuthSignedIn(:final identity) when identity.mustChangePassword =>
+          location == '/choose-password' ? null : '/choose-password',
         // Bounce away from the auth screens once signed in, but leave any
         // deeper in-app route alone.
         AuthSignedIn() =>
-          const {'/splash', '/login', '/mfa'}.contains(location) ? '/' : null,
+          const {
+                '/splash',
+                '/login',
+                '/mfa',
+                '/choose-password',
+              }.contains(location)
+              ? '/'
+              : null,
       };
     },
     routes: [
@@ -61,6 +77,30 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(path: '/login', builder: (context, state) => const LoginScreen()),
       GoRoute(path: '/mfa', builder: (context, state) => const MfaScreen()),
+      GoRoute(
+        path: '/choose-password',
+        builder: (context, state) => const ChangePasswordScreen(forced: true),
+      ),
+      GoRoute(
+        path: '/unconfirmed',
+        builder: (context, state) => const UnconfirmedScreen(),
+      ),
+      GoRoute(
+        path: '/receipts',
+        builder: (context, state) => const ReceiptListScreen(),
+        routes: [
+          GoRoute(
+            path: ':id',
+            builder: (context, state) =>
+                ReceiptDetailScreen(id: state.pathParameters['id']!),
+          ),
+        ],
+      ),
+      GoRoute(
+        path: '/customer-prices/:id',
+        builder: (context, state) =>
+            CustomerPricesScreen(customerId: state.pathParameters['id']!),
+      ),
       GoRoute(path: '/', builder: (context, state) => const DashboardScreen()),
       // Products, customers and suppliers share one implementation.
       for (final kind in MasterKind.values) ...[
@@ -88,7 +128,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           path: '/registers/${kind.path}',
           builder: (context, state) => RegisterListScreen(kind: kind),
         ),
-      // All twelve transaction kinds share one list and one detail screen.
+      // Every transaction kind shares one list and one detail screen.
       // The detail route is registered before the kind route so the literal
       // "detail" segment is not mistaken for a kind.
       GoRoute(
@@ -114,6 +154,12 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/inventory',
         builder: (context, state) => const InventoryScreen(),
+        routes: [
+          GoRoute(
+            path: 'opening',
+            builder: (context, state) => const OpeningStockScreen(),
+          ),
+        ],
       ),
       GoRoute(
         path: '/reports',
@@ -151,10 +197,19 @@ final routerProvider = Provider<GoRouter>((ref) {
         },
       ),
       GoRoute(
+        path: '/open-items/:scope/:id',
+        builder: (context, state) => OpenCreditsScreen(
+          scope: state.pathParameters['scope'] == 'suppliers'
+              ? LedgerScope.suppliers
+              : LedgerScope.customers,
+          id: state.pathParameters['id']!,
+        ),
+      ),
+      GoRoute(
         path: '/transactions/:kind',
         builder: (context, state) {
           final wire = state.pathParameters['kind'] ?? '';
-          final match = TxKind.values.where((k) => k.wire == wire).firstOrNull;
+          final match = TxKind.known.where((k) => k.wire == wire).firstOrNull;
           return match == null
               ? NotFoundScreen(location: state.uri.toString())
               : TransactionListScreen(kind: match);

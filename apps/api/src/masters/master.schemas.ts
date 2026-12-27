@@ -34,3 +34,8 @@ export type PartyInput = z.output<typeof partySchema>;
 export type StatusInput = z.output<typeof statusSchema>;
 // Escape PostgreSQL LIKE wildcards so a literal search is always literal.
 export function literalSearch(value:string) { return value.replace(/[\\%_]/g, c => '\\'+c); }
+/// The number in a typed document reference: "INV-12", "bill-12" or "12".
+export function documentNumber(search: string): number | undefined {
+  const digits = /^(?:[a-z_]+-)?(\d{1,9})$/i.exec(search.trim())?.[1];
+  return digits ? Number(digits) : undefined;
+}

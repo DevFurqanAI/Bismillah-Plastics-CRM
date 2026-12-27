@@ -11,6 +11,10 @@ class ApiException implements Exception {
     this.fieldErrors = const {},
   });
 
+  /// A problem found on the phone, before anything was sent.
+  ApiException.local(String message)
+    : this(statusCode: 400, code: 'INCOMPLETE_FORM', message: message);
+
   final int statusCode;
   final String code;
 
@@ -27,6 +31,11 @@ class ApiException implements Exception {
   /// A business rule rejected this, for example INSUFFICIENT_STOCK. The request
   /// was understood; retrying it unchanged will fail the same way.
   bool get isConflict => statusCode == 409;
+
+  /// The account must choose its own password, or its access changed while a
+  /// request was waiting. Either way the app's idea of the user is out of date.
+  bool get isAccessStale =>
+      code == 'PASSWORD_CHANGE_REQUIRED' || code == 'ACCESS_CHANGED';
 
   /// Request schema validation failed; inspect [fieldErrors].
   bool get isValidation => statusCode == 400;

@@ -20,6 +20,14 @@ class ApiPage<T> {
   final int totalPages;
 
   bool get hasMore => page < totalPages;
+
+  ApiPage<R> map<R>(R Function(T) convert) => ApiPage<R>(
+    data: data.map(convert).toList(),
+    page: page,
+    pageSize: pageSize,
+    total: total,
+    totalPages: totalPages,
+  );
 }
 
 /// Thin wrapper over Dio that applies this API's conventions: the native client
@@ -29,7 +37,7 @@ class ApiPage<T> {
 /// Responses are enveloped — `{ data }` for a record, `{ data, meta }` for a
 /// page — so callers get the unwrapped payload rather than digging through it.
 class ApiClient {
-  ApiClient({Dio? dio, this.tokenReader})
+  ApiClient({Dio? dio, this.tokenReader, HttpClientAdapter? transport})
     : _dio =
           dio ??
           Dio(
@@ -45,6 +53,7 @@ class ApiClient {
             ),
           ) {
     _dio.options.headers.addAll(ApiConfig.clientHeader);
+    if (transport != null) _dio.httpClientAdapter = transport;
   }
 
   final Dio _dio;
@@ -53,44 +62,28 @@ class ApiClient {
   /// rather than a value so the client always reads the live token.
   final String? Function()? tokenReader;
 
-  /// Called when any request comes back 401, so the app can clear the session
-  /// and route to login from one place instead of at every call site.
+  /// Called when the server no longer accepts the current session, so the app
+  /// can route to login from one place instead of at every call site.
   void Function()? onUnauthorized;
 
-  Options get _authorized {
-    final token = tokenReader?.call();
-    return Options(
-      headers: {if (token != null) 'Authorization': 'Bearer $token'},
-    );
-  }
+  /// Called when the server says this account's access is not what it was.
+  void Function()? onAccessStale;
 
   Future<Map<String, dynamic>> get(
     String path, {
     Map<String, dynamic>? query,
-  }) async {
-    final response = await _send(
-      () => _dio.get<dynamic>(
-        path,
-        queryParameters: _clean(query),
-        options: _authorized,
-      ),
-    );
-    return _envelope(response);
-  }
+  }) => _send('GET', path, query: _clean(query));
 
-  Future<Map<String, dynamic>> post(String path, {Object? body}) async {
-    final response = await _send(
-      () => _dio.post<dynamic>(path, data: body, options: _authorized),
-    );
-    return _envelope(response);
-  }
+  Future<Map<String, dynamic>> post(String path, {Object? body}) =>
+      _send('POST', path, body: body);
 
-  Future<Map<String, dynamic>> patch(String path, {Object? body}) async {
-    final response = await _send(
-      () => _dio.patch<dynamic>(path, data: body, options: _authorized),
-    );
-    return _envelope(response);
-  }
+  Future<Map<String, dynamic>> patch(String path, {Object? body}) =>
+      _send('PATCH', path, body: body);
+
+  Future<Map<String, dynamic>> put(String path, {Object? body}) =>
+      _send('PUT', path, body: body);
+
+  Future<Map<String, dynamic>> delete(String path) => _send('DELETE', path);
 
   /// Unwraps `{ data: {...} }` into the record itself.
   Future<Map<String, dynamic>> record(
@@ -138,24 +131,47 @@ class ApiClient {
     );
   }
 
-  Future<Response<dynamic>> _send(
-    Future<Response<dynamic>> Function() request,
-  ) async {
+  Future<Map<String, dynamic>> _send(
+    String method,
+    String path, {
+    Object? body,
+    Map<String, dynamic>? query,
+  }) async {
+    // The token this request actually used, so a late refusal for an earlier
+    // session cannot end the one that replaced it.
+    final token = tokenReader?.call();
+    final Response<dynamic> response;
     try {
-      return await request();
+      response = await _dio.request<dynamic>(
+        path,
+        data: body,
+        queryParameters: query,
+        options: Options(
+          method: method,
+          headers: {if (token != null) 'Authorization': 'Bearer $token'},
+        ),
+      );
     } on DioException catch (error) {
       // No HTTP response at all. For a write this is ambiguous: it may have
       // committed and the response was lost, so the caller must retry with the
       // same requestId rather than assume nothing happened.
       throw ApiException.network(error);
     }
+    return _envelope(response, token);
   }
 
-  Map<String, dynamic> _envelope(Response<dynamic> response) {
+  Map<String, dynamic> _envelope(Response<dynamic> response, String? token) {
     final status = response.statusCode ?? 0;
     if (status >= 400) {
       final failure = ApiException.fromResponse(response);
-      if (failure.isUnauthorized) onUnauthorized?.call();
+      if (token != null && token == tokenReader?.call()) {
+        // A mistyped code or password is also a 401, and is the form's to show.
+        if (status == 401 && failure.code == 'UNAUTHORIZED') {
+          onUnauthorized?.call();
+        } else if (failure.isAccessStale) {
+          onAccessStale?.call();
+        }
+      }
       throw failure;
     }
     final body = response.data;

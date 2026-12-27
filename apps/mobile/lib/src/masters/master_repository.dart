@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/api_client.dart';
 import '../auth/auth_controller.dart';
+import '../common/paged_controller.dart';
 import '../common/paged_query.dart';
 import 'master_models.dart';
 
@@ -60,7 +61,7 @@ class MasterRepository {
 }
 
 final masterRepositoryProvider = Provider<MasterRepository>(
-  (ref) => MasterRepository(ref.watch(apiClientProvider)),
+  (ref) => MasterRepository(ref.watch(accountClientProvider).client),
 );
 
 /// Current filters per entity, kept separate so switching screens does not
@@ -76,7 +77,10 @@ class MasterQueryController extends Notifier<ListQuery> {
   final MasterKind kind;
 
   @override
-  ListQuery build() => const ListQuery();
+  ListQuery build() {
+    ref.watch(accountProvider);
+    return const ListQuery();
+  }
 
   void update(ListQuery query) => state = query;
 }
@@ -89,49 +93,25 @@ final masterListProvider =
       MasterKind
     >(MasterListController.new);
 
-class MasterListController extends AsyncNotifier<PagedState<MasterRecord>> {
+class MasterListController extends PagedController<MasterRecord> {
   MasterListController(this.kind);
 
   final MasterKind kind;
 
   @override
-  Future<PagedState<MasterRecord>> build() async {
-    final query = ref.watch(masterQueryProvider(kind));
-    final first = await ref.read(masterRepositoryProvider).list(kind, query, 1);
-    return const PagedState<MasterRecord>().append(first);
+  void watchInputs() {
+    ref.watch(masterRepositoryProvider);
+    ref.watch(masterQueryProvider(kind));
   }
 
-  Future<void> refresh() async {
-    state = await AsyncValue.guard(() async {
-      final query = ref.read(masterQueryProvider(kind));
-      final first = await ref
-          .read(masterRepositoryProvider)
-          .list(kind, query, 1);
-      return const PagedState<MasterRecord>().append(first);
-    });
-  }
-
-  /// Appends the next page, leaving loaded records in place if it fails.
-  Future<void> loadMore() async {
-    // Riverpod 3 exposes the nullable payload as `value`; `valueOrNull` is gone.
-    final current = state.value;
-    if (current == null || current.loadingMore || !current.hasMore) return;
-
-    state = AsyncData(current.copyWith(loadingMore: true, clearError: true));
-    try {
-      final query = ref.read(masterQueryProvider(kind));
-      final next = await ref
-          .read(masterRepositoryProvider)
-          .list(kind, query, current.page + 1);
-      state = AsyncData(current.append(next));
-    } catch (error) {
-      state = AsyncData(current.copyWith(loadingMore: false, error: error));
-    }
-  }
+  @override
+  Future<ApiPage<MasterRecord>> fetch(int page) => ref
+      .read(masterRepositoryProvider)
+      .list(kind, ref.read(masterQueryProvider(kind)), page);
 }
 
 /// A single record, used by the detail screen.
 final masterRecordProvider =
     FutureProvider.family<MasterRecord, (MasterKind, String)>(
-      (ref, key) => ref.read(masterRepositoryProvider).get(key.$1, key.$2),
+      (ref, key) => ref.watch(masterRepositoryProvider).get(key.$1, key.$2),
     );

@@ -26,7 +26,7 @@ test('every declared query parameter is accepted by the endpoint it is sent to',
     checked.push(endpoint);
   }
   // Guards against a refactor that empties the table and passes vacuously.
-  assert.equal(checked.length, 15);
+  assert.equal(checked.length, 16);
 });
 
 test('master list paging sends only parameters the master endpoints accept', () => {

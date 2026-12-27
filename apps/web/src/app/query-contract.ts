@@ -15,17 +15,18 @@ export const endpointQuery = {
   '/customers':                {spec:'/api/v1/customers',                     keys:['page','pageSize','search','status','sort','direction']},
   '/suppliers':                {spec:'/api/v1/suppliers',                     keys:['page','pageSize','search','status','sort','direction']},
   '/erp/registers':            {spec:'/api/v1/erp/registers/{register}',      keys:['page','pageSize','search','status']},
-  '/erp/transactions':         {spec:'/api/v1/erp/transactions',              keys:['page','pageSize','sort','direction','minAmount','maxAmount','kind','partyId','employeeId','productId','categoryId','from','to','search']},
+  '/erp/transactions':         {spec:'/api/v1/erp/transactions',              keys:['page','pageSize','sort','direction','minAmount','maxAmount','kind','partyId','employeeId','productId','categoryId','from','to','search','status']},
   '/erp/ledgers':              {spec:'/api/v1/erp/ledgers/{scope}/{id}',      keys:['page','pageSize','from','to']},
+  '/erp/open-items':           {spec:'/api/v1/erp/open-items/{scope}/{id}',   keys:['page','pageSize','side']},
   '/erp/reports/breakdown':    {spec:'/api/v1/erp/reports/breakdown',         keys:['page','pageSize','group','from','to','search','order']},
   '/erp/reports/summary':      {spec:'/api/v1/erp/reports/summary',           keys:['from','to']},
   '/erp/users':                {spec:'/api/v1/erp/users',                     keys:['page','pageSize']},
   '/erp/audit':                {spec:'/api/v1/erp/audit',                     keys:['page','pageSize']},
-  '/sales/invoices':           {spec:'/api/v1/sales/invoices',                keys:['page','pageSize','customerId','from','to','sort','direction']},
-  '/sales/receipts':           {spec:'/api/v1/sales/receipts',                keys:['page','pageSize','customerId','from','to','sort','direction']},
+  '/sales/invoices':           {spec:'/api/v1/sales/invoices',                keys:['page','pageSize','customerId','from','to','sort','direction','search','status']},
+  '/sales/receipts':           {spec:'/api/v1/sales/receipts',                keys:['page','pageSize','customerId','from','to','sort','direction','search','status']},
   '/sales/prices':             {spec:'/api/v1/sales/prices/{id}',             keys:['page','pageSize']},
   '/finished-stock':           {spec:'/api/v1/finished-stock',                keys:['page','pageSize','search','status','direction']},
-  '/finished-stock/movements': {spec:'/api/v1/finished-stock/{id}/movements', keys:['page','pageSize']},
+  '/finished-stock/movements': {spec:'/api/v1/finished-stock/{id}/movements', keys:['page','pageSize','from','to']},
 } as const satisfies Record<string,{spec:string;keys:readonly string[]}>;
 export type Endpoint = keyof typeof endpointQuery;
 
@@ -59,6 +60,9 @@ export function apiQuery(endpoint: Endpoint, values: Record<string, string|numbe
 /// verbatim into a strict enum. These are the vocabularies to validate against.
 export const listStatus = ['active','inactive','all'] as const;
 export const sortDirection = ['asc','desc'] as const;
+export const invoiceStatus = ['OPEN','UNPAID','PARTIALLY_PAID','PAID','DRAFT','CANCELLED','REVERSED','REVERSAL'] as const;
+export const receiptStatus = ['ACTIVE','REVERSED'] as const;
+export const transactionStatus = ['OPEN','PAID','DRAFT','POSTED','CANCELLED','REVERSED','REVERSAL'] as const;
 export const recordSort = ['name','updatedAt'] as const;
 export const documentSort = ['date','number','amount'] as const;
 export const breakdownOrder = ['name','value'] as const;

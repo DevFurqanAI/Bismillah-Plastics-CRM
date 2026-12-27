@@ -1,10 +1,17 @@
 import 'package:decimal/decimal.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
+import '../../auth/auth_controller.dart';
 import '../../common/business_date.dart';
 import '../../common/money.dart';
 import '../../common/widgets/async_view.dart';
+import '../../common/widgets/paged_list.dart';
+import '../../common/widgets/record_picker.dart';
+import '../../transactions/screens/transaction_form_screen.dart';
+import '../../transactions/settlement.dart';
+import '../../transactions/transaction_models.dart';
 import '../sales_models.dart';
 import '../sales_repository.dart';
 
@@ -18,92 +25,195 @@ class LedgerScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final ledger = ref.watch(ledgerProvider((scope, id)));
+    final key = (scope, id);
+    final ledger = ref.watch(ledgerProvider(key));
+    final controller = ref.read(ledgerProvider(key).notifier);
+    final range = ref.watch(ledgerRangeProvider(key));
+
+    final name = ledger.hasValue ? controller.summary?.name : null;
+    final canWrite = ref.watch(permissionsProvider).contains('erp.write');
 
     return Scaffold(
-      appBar: AppBar(title: Text(scope.title)),
+      appBar: AppBar(
+        title: Text(scope.title),
+        actions: [
+          if (canWrite && name != null)
+            PopupMenuButton<TxKind>(
+              tooltip: 'Opening balance',
+              icon: const Icon(Icons.flag_outlined),
+              itemBuilder: (_) => [
+                for (final (kind, label) in switch (scope) {
+                  LedgerScope.customers => const [
+                    (TxKind.customerOpening, 'Opening: customer owed us'),
+                    (
+                      TxKind.customerOpeningCredit,
+                      'Opening: we held their credit',
+                    ),
+                  ],
+                  LedgerScope.suppliers => const [
+                    (TxKind.supplierOpening, 'Opening: we owed supplier'),
+                    (
+                      TxKind.supplierOpeningAdvance,
+                      'Opening: we had paid in advance',
+                    ),
+                  ],
+                  LedgerScope.accounts => const [
+                    (
+                      TxKind.accountOpeningCorrection,
+                      'Correct opening balance',
+                    ),
+                  ],
+                })
+                  PopupMenuItem(value: kind, child: Text(label)),
+              ],
+              onSelected: (kind) => Navigator.push<bool>(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => TransactionFormScreen(
+                    kind: kind,
+                    party: scope == LedgerScope.accounts
+                        ? null
+                        : PickedRecord(id, name),
+                    account: scope == LedgerScope.accounts
+                        ? PickedRecord(id, name)
+                        : null,
+                  ),
+                ),
+              ),
+            ),
+          IconButton(
+            icon: const Icon(Icons.date_range_outlined),
+            tooltip: 'Choose dates',
+            onPressed: () async {
+              final today = BusinessDate.calendar(BusinessDate.today());
+              final picked = await showDateRangePicker(
+                context: context,
+                firstDate: DateTime(2000),
+                lastDate: today,
+                initialDateRange: range == null
+                    ? null
+                    : DateTimeRange(
+                        start: BusinessDate.calendar(range.from),
+                        end: BusinessDate.calendar(range.to),
+                      ),
+              );
+              if (picked == null) return;
+              ref
+                  .read(ledgerRangeProvider(key).notifier)
+                  .select(
+                    DateRange(
+                      BusinessDate.fromCalendar(picked.start),
+                      BusinessDate.fromCalendar(picked.end),
+                    ),
+                  );
+            },
+          ),
+        ],
+      ),
       body: switch (ledger) {
         AsyncError(:final error) => ErrorState(
           error: error,
-          onRetry: () => ref.invalidate(ledgerProvider((scope, id))),
+          onRetry: () => ref.invalidate(ledgerProvider(key)),
         ),
-        AsyncData(:final value) => _LedgerBody(ledger: value, scope: scope),
+        AsyncData(:final value) => PagedListView<LedgerEntry>(
+          state: value,
+          emptyTitle: 'No entries',
+          emptyMessage: range == null
+              ? 'Transactions will appear here as they are posted.'
+              : 'Nothing was posted between these dates.',
+          onRefresh: controller.refresh,
+          onLoadMore: controller.loadMore,
+          header: _Summary(
+            ledger: controller.summary!,
+            scope: scope,
+            range: range,
+            onClear: () =>
+                ref.read(ledgerRangeProvider(key).notifier).select(null),
+            position: scope == LedgerScope.accounts
+                ? null
+                : _Position(scope: scope, id: id),
+          ),
+          itemBuilder: (context, entry) => _EntryRow(entry: entry),
+        ),
         _ => const Center(child: CircularProgressIndicator()),
       },
     );
   }
 }
 
-class _LedgerBody extends StatelessWidget {
-  const _LedgerBody({required this.ledger, required this.scope});
+class _Summary extends StatelessWidget {
+  const _Summary({
+    required this.ledger,
+    required this.scope,
+    required this.range,
+    required this.onClear,
+    this.position,
+  });
 
   final Ledger ledger;
   final LedgerScope scope;
+  final DateRange? range;
+  final VoidCallback onClear;
+  final Widget? position;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-
-    return ListView(
+    final dates = range;
+    return Padding(
       padding: const EdgeInsets.all(16),
-      children: [
-        Text(ledger.name, style: theme.textTheme.titleLarge),
-        const SizedBox(height: 12),
-        Card(
-          margin: EdgeInsets.zero,
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              children: [
-                _summary(context, 'Opening balance', ledger.opening),
-                const Divider(height: 18),
-                _summary(
-                  context,
-                  'Closing balance',
-                  ledger.balance,
-                  emphasis: true,
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  _balanceMeaning(scope, ledger.balance),
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                  textAlign: TextAlign.center,
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 20),
-
-        if (ledger.entries.isEmpty)
-          const EmptyState(
-            title: 'No entries',
-            message: 'Transactions will appear here as they are posted.',
-          )
-        else ...[
-          Text('Entries', style: theme.textTheme.titleSmall),
-          const SizedBox(height: 8),
-          for (final entry in ledger.entries) _EntryRow(entry: entry),
-          if (ledger.totalPages > 1)
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(ledger.name, style: theme.textTheme.titleLarge),
+          if (dates != null)
             Padding(
-              padding: const EdgeInsets.only(top: 16),
-              child: Text(
-                'Showing page ${ledger.page} of ${ledger.totalPages} '
-                '(${ledger.total} entries).',
-                textAlign: TextAlign.center,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
+              padding: const EdgeInsets.only(top: 8),
+              child: InputChip(
+                label: Text('${dates.from} to ${dates.to}'),
+                onDeleted: onClear,
+                deleteButtonTooltipMessage: 'Show all dates',
               ),
             ),
+          const SizedBox(height: 12),
+          Card(
+            margin: EdgeInsets.zero,
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                children: [
+                  _row(context, 'Opening balance', ledger.opening),
+                  const Divider(height: 18),
+                  _row(
+                    context,
+                    'Closing balance',
+                    ledger.balance,
+                    emphasis: true,
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    _meaning(scope, ledger.balance),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          ?position,
+          const SizedBox(height: 16),
+          Text(
+            '${ledger.total} ${ledger.total == 1 ? 'entry' : 'entries'}',
+            style: theme.textTheme.titleSmall,
+          ),
         ],
-      ],
+      ),
     );
   }
 
-  Widget _summary(
+  Widget _row(
     BuildContext context,
     String label,
     Decimal amount, {
@@ -134,7 +244,7 @@ class _LedgerBody extends StatelessWidget {
 
   /// The sign means different things per ledger, so spell it out rather than
   /// leaving the user to infer it.
-  static String _balanceMeaning(LedgerScope scope, Decimal balance) {
+  static String _meaning(LedgerScope scope, Decimal balance) {
     if (balance == Decimal.zero) return 'Settled in full.';
     final positive = balance > Decimal.zero;
     return switch (scope) {
@@ -154,6 +264,55 @@ class _LedgerBody extends StatelessWidget {
   }
 }
 
+/// What makes up the balance today, whatever dates the ledger shows.
+class _Position extends ConsumerWidget {
+  const _Position({required this.scope, required this.id});
+
+  final LedgerScope scope;
+  final String id;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final key = (scope: scope, id: id, side: OpenSide.credits);
+    final items = ref.watch(openItemsProvider(key));
+    final totals = items.hasValue
+        ? ref.read(openItemsProvider(key).notifier).totals
+        : null;
+    if (items.hasError) {
+      return const Padding(
+        padding: EdgeInsets.only(top: 12),
+        child: Text('Unallocated amounts could not be loaded.'),
+      );
+    }
+    if (totals == null) return const SizedBox.shrink();
+    final any = totals.unallocated > Decimal.zero;
+    return Column(
+      children: [
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          title: const Text('Outstanding on documents'),
+          trailing: Text(Money.formatPlain(totals.owed)),
+        ),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          title: Text(
+            scope == LedgerScope.customers
+                ? 'Unallocated customer credit'
+                : 'Unallocated supplier advance',
+          ),
+          subtitle: any ? const Text('Tap to allocate or refund') : null,
+          trailing: Text(Money.formatPlain(totals.unallocated)),
+          onTap: any
+              ? () => context.push('/open-items/${scope.path}/$id')
+              : null,
+        ),
+      ],
+    );
+  }
+}
+
 class _EntryRow extends StatelessWidget {
   const _EntryRow({required this.entry});
 
@@ -163,77 +322,76 @@ class _EntryRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final increases = entry.amount > Decimal.zero;
+    final route = entry.sourceRoute;
 
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+    return ListTile(
+      onTap: route == null ? null : () => context.push(route),
+      title: Text(
+        ledgerLabel(entry.kind),
+        style: const TextStyle(fontWeight: FontWeight.w500),
+      ),
+      subtitle: Text(
+        [
+          [
+            if (entry.reference.isNotEmpty) entry.reference,
+            BusinessDate.display(entry.date),
+          ].join(' · '),
+          if (entry.notes.isNotEmpty) entry.notes,
+        ].join('\n'),
+      ),
+      isThreeLine: entry.notes.isNotEmpty,
+      trailing: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  _label(entry.kind),
-                  style: const TextStyle(fontWeight: FontWeight.w500),
-                ),
-                Text(
-                  '${entry.reference} · ${BusinessDate.display(entry.date)}',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-                if (entry.notes.isNotEmpty)
-                  Text(entry.notes, style: theme.textTheme.bodySmall),
-              ],
+          Text(
+            '${increases ? '+' : ''}${Money.formatPlain(entry.amount)}',
+            style: TextStyle(
+              fontWeight: FontWeight.w600,
+              color: increases
+                  ? theme.colorScheme.onSurface
+                  : theme.colorScheme.primary,
             ),
           ),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text(
-                '${increases ? '+' : ''}${Money.formatPlain(entry.amount)}',
-                style: TextStyle(
-                  fontWeight: FontWeight.w600,
-                  color: increases
-                      ? theme.colorScheme.onSurface
-                      : theme.colorScheme.primary,
-                ),
-              ),
-              Text(
-                Money.formatPlain(entry.balance),
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ],
+          Text(
+            'Balance ${Money.formatPlain(entry.balance)}',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
           ),
         ],
       ),
     );
   }
-
-  static String _label(String kind) => switch (kind) {
-    'INVOICE' => 'Sales invoice',
-    'CUSTOMER_RECEIPT' => 'Payment received',
-    'RECEIPT_REVERSAL' => 'Payment reversed',
-    'PURCHASE' => 'Purchase bill',
-    'SUPPLIER_PAYMENT' => 'Payment made',
-    'CUSTOMER_PAYMENT' => 'Payment received',
-    'CUSTOMER_OPENING' || 'SUPPLIER_OPENING' => 'Opening balance',
-    'OPENING' => 'Opening balance',
-    'EXPENSE' => 'Expense',
-    'TRANSFER' => 'Transfer',
-    'CONTRIBUTION' => 'Owner contribution',
-    'WITHDRAWAL' => 'Owner withdrawal',
-    _ =>
-      kind
-          .split('_')
-          .map(
-            (word) => word.isEmpty
-                ? word
-                : word[0].toUpperCase() + word.substring(1).toLowerCase(),
-          )
-          .join(' '),
-  };
 }
+
+String ledgerLabel(String kind) => switch (kind) {
+  'INVOICE' => 'Sales invoice',
+  'SALE_RETURN' => 'Goods returned',
+  'PURCHASE_RETURN' => 'Goods returned to supplier',
+  'CUSTOMER_REFUND' => 'Refund paid',
+  'SUPPLIER_REFUND' => 'Refund received',
+  'CUSTOMER_OPENING_CREDIT' => 'Opening credit',
+  'SUPPLIER_OPENING_ADVANCE' => 'Opening advance',
+  'ACCOUNT_OPENING_CORRECTION' => 'Opening balance correction',
+  'CUSTOMER_RECEIPT' => 'Payment received',
+  'RECEIPT_REVERSAL' => 'Payment reversed',
+  'PURCHASE' => 'Purchase bill',
+  'SUPPLIER_PAYMENT' => 'Payment made',
+  'CUSTOMER_PAYMENT' => 'Payment received',
+  'CUSTOMER_OPENING' || 'SUPPLIER_OPENING' => 'Opening balance',
+  'OPENING' => 'Opening balance',
+  'EXPENSE' => 'Expense',
+  'TRANSFER' => 'Transfer',
+  'CONTRIBUTION' => 'Owner contribution',
+  'WITHDRAWAL' => 'Owner withdrawal',
+  _ =>
+    kind
+        .split('_')
+        .map(
+          (word) => word.isEmpty
+              ? word
+              : word[0].toUpperCase() + word.substring(1).toLowerCase(),
+        )
+        .join(' '),
+};

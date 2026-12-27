@@ -1,6 +1,6 @@
 import { returnDistance,type Origin } from './history-state';
-import { useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
-import { Link, useLocation, useNavigate, useNavigationType, type LinkProps } from 'react-router';
+import { useLayoutEffect, useRef, type MouseEvent } from 'react';
+import { Link, useBlocker, useLocation, useNavigate, useNavigationType, type LinkProps } from 'react-router';
 import { ArrowLeft } from 'lucide-react';
 import { Button, ConfirmDialog, LinkButton } from '../components/ui';
 
@@ -87,38 +87,38 @@ export function RecordLink({record,state,onClick,...props}:RecordProps) {
   }
   return <Link {...props} state={{...state,workspaceReturn:origin}} data-record-focus={record} onClick={track}/>;
 }
+/// True while leaving a form because it was saved.
+let saved=false;
 export function useRecordNavigate() {
   const location=useLocation();
   const navigate=useNavigate();
   return (to:string, options?:{notice?:string; replace?:boolean})=>{
     capture(location.key);
-    navigate(to,{replace:options?.replace,state:{notice:options?.notice,workspaceReturn:location.state?.workspaceReturn}});
+    saved=true;
+    try {navigate(to,{replace:options?.replace,state:{notice:options?.notice,workspaceReturn:location.state?.workspaceReturn}});}
+    finally {saved=false;}
   };
 }
-const hasUnsavedChanges=()=>!!content()?.querySelector('form[data-unsaved="true"]');
+/// A form that is saving or awaiting its result has disabled its fields. There
+/// is nothing left to lose there: the entry is in the submission journal.
+const hasUnsavedChanges=()=>[...(content()?.querySelectorAll('form[data-unsaved="true"]')??[])].some(form=>!form.querySelector('fieldset:disabled'));
+/// Asks before any in-app navigation, the browser's Back included, throws away
+/// a half-filled form.
+export function LeaveGuard() {
+  const blocker=useBlocker(({currentLocation,nextLocation})=>!saved&&currentLocation.pathname!==nextLocation.pathname&&hasUnsavedChanges());
+  return <ConfirmDialog title="Discard unsaved changes?" open={blocker.state==='blocked'} onClose={()=>blocker.reset?.()}>
+    <p>Your changes on this form will be lost.</p><div className="form-actions">
+      <Button variant="secondary" onClick={()=>blocker.reset?.()}>Keep editing</Button><Button variant="danger" onClick={()=>blocker.proceed?.()}>Discard changes</Button>
+    </div>
+  </ConfirmDialog>;
+}
 export function BackButton({to,label='Back'}:{to:string;label?:string}) {
   const location=useLocation();
   const navigate=useNavigate();
-  const [confirm,setConfirm]=useState(false);
   const origin=location.state?.workspaceReturn as Origin|undefined;
-  const verified=origin && entries.get(origin.key);
-  const distance=returnDistance(origin,verified,index());
-  const historyReturn=distance>0;
-  function leave(){if(historyReturn&&distance)navigate(-distance);else navigate(to);}
-  function check(event:MouseEvent<HTMLElement>){
-    if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
-    if(hasUnsavedChanges()){event.preventDefault();setConfirm(true);return;}
-    if(historyReturn)leave();
-  }
-  return <>
-    {historyReturn?<Button variant="ghost" onClick={check}><ArrowLeft size={16}/>{label}</Button>
-      :<LinkButton to={to} variant="ghost" onClick={check}><ArrowLeft size={16}/>{label}</LinkButton>}
-    <ConfirmDialog title="Discard unsaved changes?" open={confirm} onClose={()=>setConfirm(false)}>
-      <p>Your changes on this form will be lost.</p><div className="form-actions">
-        <Button variant="secondary" onClick={()=>setConfirm(false)}>Keep editing</Button><Button variant="danger" onClick={leave}>Discard changes</Button>
-      </div>
-    </ConfirmDialog>
-  </>;
+  const distance=returnDistance(origin,origin && entries.get(origin.key),index());
+  return distance>0?<Button variant="ghost" onClick={()=>navigate(-distance)}><ArrowLeft size={16}/>{label}</Button>
+    :<LinkButton to={to} variant="ghost"><ArrowLeft size={16}/>{label}</LinkButton>;
 }
 
 export function ActionLink({variant='secondary',size='md',className='',...props}:RecordProps&{variant?:'primary'|'secondary'|'ghost'|'danger';size?:'sm'|'md'}) {

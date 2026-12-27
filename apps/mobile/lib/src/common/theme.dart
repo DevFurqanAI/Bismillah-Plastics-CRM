@@ -216,7 +216,7 @@ class StatusPill extends StatelessWidget {
 
 /// Tone for a document status word, matching how the web colours them.
 StatusTone toneForStatus(String label) => switch (label) {
-  'Paid' => StatusTone.success,
+  'Paid' || 'Settled' => StatusTone.success,
   'Cancelled' || 'Reversed' || 'Reversal' => StatusTone.danger,
   'Partially paid' || 'Draft' => StatusTone.warning,
   _ => StatusTone.neutral,
