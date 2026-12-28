@@ -64,11 +64,11 @@ function EditorForm({register,row,reload}: {register:Register;row?:Ref & Partial
   const state=useSave((body:object)=>resource<Ref>(pathFor(register)+(row?'/'+row.id:''),row?'PATCH':'POST',body),saved=>{
     if(row){reload?.();return;}
     navigate('/'+register+'/'+saved.id,{replace:true});
-  },isAccount&&!row,row?'Changes saved.':name.replace(/^./,c=>c.toUpperCase())+' created.');
+  },!row,row?'Changes saved.':name.replace(/^./,c=>c.toUpperCase())+' created.');
   const assign=<K extends keyof typeof values>(field:K,value:(typeof values)[K])=>setValues(v=>({...v,[field]:value}));
   function payload() {
-    const base={name:values.name,isActive:values.isActive,...(row?{revision:row.revision}:{})};
-    if(isAccount)return {...base,details:values.details,...(row?{}:{requestId:crypto.randomUUID(),kind:values.kind,openingDate:values.openingDate,openingBalance:values.openingBalance})};
+    const base={name:values.name,isActive:values.isActive,...(row?{revision:row.revision}:{requestId:crypto.randomUUID()})};
+    if(isAccount)return {...base,details:values.details,...(row?{}:{kind:values.kind,openingDate:values.openingDate,openingBalance:values.openingBalance})};
     if(isEmployee)return {...base,phone:values.phone,address:values.address,designation:values.designation,
       employmentType:values.employmentType,joiningDate:values.joiningDate,notes:values.notes};
     return base;
@@ -148,7 +148,7 @@ export function Administration() {
         <Status tone={r.isActive?'success':'neutral'}>{r.isActive?'Active':'Inactive'}</Status>{r.mustChangePassword&&<Status tone="warning">Temporary password</Status>}</>},
     ]}/><Pager meta={result.meta} change={(page,size)=>set({page,size})}/></>}</Result></Panel>
     <Panel title="Audit history"><Result load={audit}>{result=><><Table rows={result.data} columns={[
-      {key:'action',label:'Action',render:r=>r.action.replaceAll('_',' ')},
+      {key:'action',label:'Action',render:r=>r.action.toLowerCase().replaceAll('_',' ').replace(/^./,c=>c.toUpperCase())},
       {key:'date',label:'Date (Pakistan)',render:r=>new Date(r.createdAt).toLocaleString('en-PK',{timeZone:'Asia/Karachi'})},
       // A null name means the record it referred to no longer exists. Saying
       // so beats printing the identifier it used to have.

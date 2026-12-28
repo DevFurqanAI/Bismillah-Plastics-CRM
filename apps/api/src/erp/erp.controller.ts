@@ -7,8 +7,8 @@ import { ApiCreatedRecord, ApiPage, ApiRecord, ApiStandardErrors, ApiZodBody, Ap
 import * as contract from '../common/http/contract.js';
 import { ErpService } from './erp.service.js';
 import { ReturnsService } from './returns.service.js';
-import { allocationSchema, openItemsSchema, purchaseReturnSchema, releaseSchema, returnQuoteSchema,
-  costCorrectionSchema, type CostCorrectionInput, type AllocationInput, type OpenItemsQuery, type PurchaseReturnInput, type ReleaseInput, type ReturnQuoteInput } from './erp.schemas.js';
+import { allocationSchema, openItemsSchema, purchaseReturnQuoteSchema, purchaseReturnSchema, releaseSchema,
+  costCorrectionSchema, type CostCorrectionInput, type AllocationInput, type OpenItemsQuery, type PurchaseReturnInput, type ReleaseInput, type PurchaseReturnQuoteInput } from './erp.schemas.js';
 import { id, ledgerSchema, listingSchema, postingSchema, reversalSchema, discardSchema, transactionSchema,
   type LedgerQuery, type Listing, type PostingInput, type ReversalInput, type TransactionInput } from './erp.schemas.js';
 
@@ -44,15 +44,15 @@ export class ErpController {
   discardRequest(@Body(new SchemaPipe(discardSchema)) input: {requestId: string}, @CurrentIdentity() user: Identity) { return this.service.discardRequest(input.requestId, user.data.id); }
 
   @Post('transactions') @RequireAccess({permissions: ['erp.write']})
-  @ApiOperation({summary: 'Create a business transaction (purchase, payment, production, adjustment, damage, expense, contribution, withdrawal or transfer)'})
-  @ApiZodBody(transactionSchema, 'Discriminated on `kind`. Requires a client-generated `requestId` (UUID v4) for safe replay.')
+  @ApiOperation({summary: 'Create a business transaction (purchase, payment, production, recycling, stock correction, expense, contribution, withdrawal or transfer)'})
+  @ApiZodBody(transactionSchema, 'Discriminated on `kind`. A purchase lists materials, which enter material stock, and services or supplies, which enter no stock and count as an expense of their category. Requires a client-generated `requestId` (UUID v4) for safe replay.')
   @ApiCreatedRecord('The created transaction, or the original one when a `requestId` is replayed.', contract.transaction)
   create(@Body(new SchemaPipe(transactionSchema)) input: TransactionInput, @CurrentIdentity() user: Identity) {
     return this.service.create(input, user.data.id);
   }
 
   @Post('transactions/:id/receive') @RequireAccess({permissions: ['erp.write']})
-  @ApiOperation({summary: 'Receive a draft purchase bill: increases stock and optionally records immediate payment'})
+  @ApiOperation({summary: 'Receive a draft purchase bill: puts its materials into stock and optionally records immediate payment'})
   @ApiZodBody(postingSchema, 'Supply `accountId` only when `paid` is greater than zero.')
   @ApiCreatedRecord('The received purchase bill.', contract.transaction)
   receive(@Param('id', new SchemaPipe(id)) key: string, @Body(new SchemaPipe(postingSchema)) input: PostingInput, @CurrentIdentity() user: Identity) {
@@ -69,10 +69,10 @@ export class ErpController {
 
   @Post('transactions/:id/return-quote') @RequireAccess({permissions: ['erp.read']})
   @ApiOperation({summary: 'Price a partial purchase return without recording anything'})
-  @ApiZodBody(returnQuoteSchema, 'Lines of the bill and the quantities to send back.')
-  @ApiRecord('What the return is worth and how it would settle.', contract.returnQuote)
+  @ApiZodBody(purchaseReturnQuoteSchema, 'Lines of the bill and the quantities to send back.')
+  @ApiRecord('What the return is worth and how it would settle.', contract.purchaseReturnQuote)
   @HttpCode(200)
-  quoteReturn(@Param('id', new SchemaPipe(id)) key: string, @Body(new SchemaPipe(returnQuoteSchema)) input: ReturnQuoteInput) {
+  quoteReturn(@Param('id', new SchemaPipe(id)) key: string, @Body(new SchemaPipe(purchaseReturnQuoteSchema)) input: PurchaseReturnQuoteInput) {
     return this.returns.quotePurchase(key, input);
   }
 

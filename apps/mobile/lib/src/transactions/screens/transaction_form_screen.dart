@@ -14,6 +14,8 @@ import '../../common/widgets/record_picker.dart';
 import '../../common/widgets/submission_ui.dart';
 import '../../common/widgets/unsaved_changes.dart';
 import '../../masters/master_models.dart';
+import '../../materials/material_models.dart';
+import '../../materials/material_widgets.dart';
 import '../../registers/register_models.dart';
 import '../transaction_models.dart';
 import '../transaction_repository.dart';
@@ -26,6 +28,7 @@ class TransactionFormScreen extends ConsumerStatefulWidget {
     required this.kind,
     this.party,
     this.account,
+    this.material,
   });
 
   final TxKind kind;
@@ -33,10 +36,20 @@ class TransactionFormScreen extends ConsumerStatefulWidget {
   /// Already chosen by where the form was opened from.
   final PickedRecord? party;
   final PickedRecord? account;
+  final PickedRecord? material;
 
   @override
   ConsumerState<TransactionFormScreen> createState() =>
       _TransactionFormScreenState();
+}
+
+/// One material on a production or recycling entry.
+class _Used {
+  PickedRecord? record;
+  final quantity = TextEditingController();
+
+  Decimal get amount => Money.typed(quantity.text);
+  bool get isEmpty => record == null && quantity.text.trim().isEmpty;
 }
 
 class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> {
@@ -64,7 +77,33 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> {
   /// overall balance goes down and every bill still shows as owing.
   PickedRecord? _bill;
   bool _asDraft = false;
-  late final List<LineDraft> _lines = [if (_kind.isBill) LineDraft()];
+  late final List<SupplyDraft> _lines = [if (_kind.isBill) SupplyDraft()];
+
+  /// The material being adjusted, damaged or counted.
+  late PickedRecord? _material = widget.material;
+
+  /// What production used, or recycling took and made, by class. The product's
+  /// variant decides which of these are shown and sent, so pure and recycled
+  /// dana cannot meet on one entry.
+  final _used = {for (final kind in MaterialClass.values) kind: _Used()};
+  bool _measured = false;
+
+  List<MaterialClass> get _classes => switch (_kind) {
+    TxKind.recycling => const [MaterialClass.scrap, MaterialClass.ownRecycled],
+    TxKind.production => switch (_product?.variant) {
+      ProductVariant.pure => const [
+        MaterialClass.pureDana,
+        MaterialClass.colour,
+      ],
+      ProductVariant.recycled => const [
+        MaterialClass.boughtRecycled,
+        MaterialClass.ownRecycled,
+        MaterialClass.colour,
+      ],
+      null => const [],
+    },
+    _ => const [],
+  };
   bool _busy = false;
   bool _submitted = false;
   Map<String, List<String>> _fieldErrors = const {};
@@ -86,8 +125,12 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> {
       _category,
       _employee,
       _bill,
+      _material,
+      for (final used in _used.values) used.record,
     ])
       picked?.id,
+    for (final used in _used.values) used.quantity.text,
+    _measured,
     _asDraft,
     _increase,
     for (final line in _lines) line.snapshot,
@@ -123,6 +166,7 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> {
       _discount,
       _charges,
       _paid,
+      for (final used in _used.values) used.quantity,
     ]) {
       controller.dispose();
     }
@@ -146,10 +190,33 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> {
       'paid': _paying ? moneyBody(_paid.text) : '0',
       // The schema requires accountId exactly when paid is above zero.
       if (_paying) 'accountId': _account!.id,
+    } else if (_kind == TxKind.recycling) ...{
+      'scrapId': _used[MaterialClass.scrap]!.record!.id,
+      'scrapQuantity': moneyBody(_used[MaterialClass.scrap]!.quantity.text),
+      'danaId': _used[MaterialClass.ownRecycled]!.record!.id,
+      'danaQuantity': moneyBody(
+        _used[MaterialClass.ownRecycled]!.quantity.text,
+      ),
+    } else if (_kind.isCorrection) ...{
+      'materialId': _material!.id,
+      _kind == TxKind.materialCount ? 'countedQuantity' : 'quantity': moneyBody(
+        _quantity.text,
+      ),
     } else if (_kind.isInventory) ...{
       'productId': _product!.id,
       'quantity': int.parse(_quantity.text),
-      if (_kind == TxKind.production) 'employeeId': ?_employee?.id,
+      if (_kind == TxKind.production) ...{
+        'employeeId': ?_employee?.id,
+        'materials': [
+          for (final kind in _classes)
+            if (_used[kind]! case final used when used.record != null)
+              {
+                'materialId': used.record!.id,
+                'quantity': moneyBody(used.quantity.text),
+                'basis': (_measured ? Basis.measured : Basis.estimated).wire,
+              },
+        ],
+      },
     } else ...{
       'amount': moneyBody(_amount.text),
       if (_kind.needsSupplier) 'supplierId': _party!.id,
@@ -167,15 +234,25 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> {
     if ((_kind.needsSupplier || _kind.needsCustomer) && _party == null) {
       return 'Select a ${_kind.needsSupplier ? 'supplier' : 'customer'}.';
     }
+    if (_kind == TxKind.recycling) return _usedProblem();
+    if (_kind.isCorrection) {
+      if (_material == null) return 'Select a material.';
+      final quantity = Decimal.tryParse(_quantity.text);
+      if (quantity == null) return 'Enter a quantity.';
+      // Counting none at all is a result; correcting by none is not.
+      return quantity == Decimal.zero && _kind != TxKind.materialCount
+          ? 'Enter a quantity other than zero.'
+          : null;
+    }
     if (_kind.isInventory) {
       if (_product == null) return 'Select a product.';
       if ((int.tryParse(_quantity.text) ?? 0) == 0) {
         return 'Enter a quantity other than zero.';
       }
-      return null;
+      return _kind == TxKind.production ? _usedProblem() : null;
     }
     if (_kind.isBill) {
-      final lines = lineProblem(_lines);
+      final lines = supplyProblem(_lines);
       if (lines != null) return lines;
       if (Money.typed(_discount.text) > _subtotal || _total <= Decimal.zero) {
         return 'The discount cannot be more than the subtotal, and the total '
@@ -207,8 +284,40 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> {
     return null;
   }
 
+  String? _usedProblem() {
+    if (_kind == TxKind.production && _product!.variant == null) {
+      return 'Say on the product whether it is made from pure or recycled '
+          'dana, then record its production.';
+    }
+    for (final kind in _classes) {
+      final used = _used[kind]!;
+      if (_kind == TxKind.production && used.isEmpty) continue;
+      if (used.record == null) {
+        return 'Select the material for ${kind.label.toLowerCase()}.';
+      }
+      if (used.amount <= Decimal.zero) {
+        return 'Enter how much of ${used.record!.name}, above zero.';
+      }
+    }
+    return _classes.any(
+          (kind) =>
+              MaterialClass.dana.contains(kind) && _used[kind]!.record != null,
+        )
+        ? null
+        : 'Select the dana the cans were made from.';
+  }
+
   String get _label {
-    final what = _kind.isInventory
+    final what = _kind == TxKind.recycling
+        ? [
+            for (final kind in _classes)
+              '${_used[kind]!.record!.name} '
+                  '${measure(_used[kind]!.amount, _used[kind]!.record!.unit)}',
+          ].join(' → ')
+        : _kind.isCorrection
+        ? '${_material!.name} '
+              '${measure(Decimal.parse(_quantity.text), _material!.unit)}'
+        : _kind.isInventory
         ? '${_quantity.text} × ${_product!.name}'
         : Money.format(_kind.isBill ? _total : Money.typed(_amount.text));
     return [
@@ -292,21 +401,57 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> {
                   onChanged: (value) => setState(() => _party = value),
                 ),
 
-              if (_kind.isInventory) ...[
+              if (_kind.isCorrection) ...[
+                MaterialPickerField(
+                  label: 'Material',
+                  value: _material,
+                  enabled: !_busy,
+                  onChanged: (value) => setState(() {
+                    _material = value;
+                    // What was typed was in the other material's unit.
+                    _quantity.clear();
+                  }),
+                ),
+                QuantityField(
+                  controller: _quantity,
+                  label: switch (_kind) {
+                    TxKind.materialCount => 'Quantity counted',
+                    TxKind.materialAdjustment =>
+                      'Quantity, negative removes stock',
+                    _ => 'Quantity damaged',
+                  },
+                  unit: _material?.unit,
+                  signed: _kind == TxKind.materialAdjustment,
+                  enabled: !_busy,
+                  helper: _kind == TxKind.materialCount
+                      ? 'The difference from the books is worked out when it '
+                            'is saved.'
+                      : null,
+                  onChanged: () => setState(() {}),
+                ),
+              ],
+              if (_kind == TxKind.recycling) ..._usedFields(),
+              if (_kind.isInventory && !_kind.isMaterial) ...[
                 RecordPickerField(
                   kind: MasterKind.products,
                   label: 'Product',
                   value: _product,
                   enabled: !_busy,
-                  onChanged: (value) => setState(() => _product = value),
+                  onChanged: (value) => setState(() {
+                    if (value?.variant != _product?.variant) _clearUsed();
+                    _product = value;
+                  }),
                 ),
                 _numberField(
                   _quantity,
                   _kind == TxKind.adjustment
                       ? 'Quantity (negative removes stock)'
+                      : _kind == TxKind.production
+                      ? 'Number of cans'
                       : 'Quantity',
                   allowNegative: _kind == TxKind.adjustment,
                 ),
+                if (_kind == TxKind.production) ..._productionFields(),
                 if (_kind == TxKind.production)
                   RegisterPickerField(
                     kind: RegisterKind.employees,
@@ -417,27 +562,100 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> {
     );
   }
 
+  void _clearUsed() {
+    for (final used in _used.values) {
+      used.record = null;
+      used.quantity.clear();
+    }
+  }
+
+  List<Widget> _usedFields() => [
+    for (final kind in _classes) ...[
+      MaterialPickerField(
+        key: ValueKey('material-${kind.wire}'),
+        label: _kind == TxKind.recycling
+            ? kind == MaterialClass.scrap
+                  ? 'Scrap used'
+                  : 'Recycled dana made'
+            : kind.label,
+        classes: [kind],
+        // Of the two recycled sources either is enough, and so says _problem.
+        optional: _kind == TxKind.production && kind != MaterialClass.pureDana,
+        value: _used[kind]!.record,
+        enabled: !_busy,
+        onChanged: (value) => setState(() {
+          _used[kind]!.record = value;
+          if (value == null) _used[kind]!.quantity.clear();
+        }),
+      ),
+      QuantityField(
+        key: ValueKey('quantity-${kind.wire}'),
+        controller: _used[kind]!.quantity,
+        label: _kind == TxKind.recycling
+            ? 'Quantity'
+            : '${_measured ? 'Measured' : 'Estimated'} quantity',
+        unit: _used[kind]!.record?.unit,
+        enabled: !_busy,
+        onChanged: () => setState(() {}),
+      ),
+    ],
+  ];
+
+  List<Widget> _productionFields() => [
+    Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Text(switch (_product) {
+        null => 'Choose the product first. It decides which dana can be used.',
+        PickedRecord(variant: null) =>
+          'This product is not marked as pure or recycled. Set “Made from” '
+              'on the product before recording its production.',
+        PickedRecord(variant: ProductVariant.pure) =>
+          'This product is made from pure dana only. Recycled dana makes a '
+              'different product.',
+        _ =>
+          'Use bought recycled dana, your own, or both. Each comes out of '
+              'its own stock. Pure dana makes a different product.',
+      }, style: Theme.of(context).textTheme.bodySmall),
+    ),
+    if (_classes.isNotEmpty)
+      SwitchListTile(
+        contentPadding: const EdgeInsets.only(bottom: 16),
+        value: _measured,
+        title: const Text('Quantities were weighed'),
+        subtitle: const Text('Leave off when they are a worker’s estimate.'),
+        onChanged: _busy ? null : (value) => setState(() => _measured = value),
+      ),
+    ..._usedFields(),
+  ];
+
   List<Widget> _billFields() => [
     const Divider(height: 32),
     Row(
       children: [
         const Expanded(
           child: Text(
-            'Products',
+            'Materials and services',
             style: TextStyle(fontWeight: FontWeight.w600),
           ),
         ),
-        TextButton.icon(
-          onPressed: _busy
-              ? null
-              : () => setState(() => _lines.add(LineDraft())),
-          icon: const Icon(Icons.add, size: 18),
-          label: const Text('Add line'),
-        ),
+      ],
+    ),
+    Wrap(
+      spacing: 8,
+      children: [
+        for (final service in [false, true])
+          TextButton.icon(
+            onPressed: _busy
+                ? null
+                : () =>
+                      setState(() => _lines.add(SupplyDraft(service: service))),
+            icon: const Icon(Icons.add, size: 18),
+            label: Text(service ? 'Add service' : 'Add material'),
+          ),
       ],
     ),
     for (final (index, line) in _lines.indexed)
-      LineEditor(
+      SupplyEditor(
         key: ValueKey(line),
         line: line,
         enabled: !_busy,
@@ -448,7 +666,7 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> {
       Padding(
         padding: const EdgeInsets.only(bottom: 12),
         child: Text(
-          'Add at least one product line.',
+          'Add at least one material or service.',
           style: Theme.of(context).textTheme.bodySmall,
         ),
       ),

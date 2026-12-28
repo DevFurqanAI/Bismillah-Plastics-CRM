@@ -2,18 +2,31 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Search, X } from 'lucide-react';
 import { Button } from './ui';
 import { getMaster, listMasters } from '../features/masters/master-api';
-import type { MasterKind } from '../features/masters/master-model';
-import { getRegister, page, type Ref, type Register } from '../features/erp/api';
+import { productLabel, variantText, type MasterKind, type Variant } from '../features/masters/master-model';
+import { getRegister, page, resource, type Ref, type Register } from '../features/erp/api';
 import { apiQuery } from '../app/query-contract';
 
-export type PickerSource = MasterKind|Register;
-export type Option = Ref & {size?:string;sellingPrice?:string;kind?:'BANK'|'CASH'};
-const isMaster=(source:PickerSource):source is MasterKind=>source==='products'||source==='customers'||source==='suppliers';
-const describe=(row:Option)=>row.size || (row.kind==='BANK'?'Bank account':row.kind==='CASH'?'Cash account':!row.isActive?'Inactive':'');
-const detail=(source:PickerSource,id:string,signal:AbortSignal)=>isMaster(source)?getMaster(source,id,signal):getRegister<Option>(source,id,signal);
+import { classLabels, measure, type MaterialClass, type Unit } from '../features/materials/material-model';
 
-export function Picker({source,label,value,onChange,all=false,optional=false,disabled=false}:{
+export type PickerSource = MasterKind|Register|'materials';
+export type Option = Ref & {classification?:MaterialClass;unit?:Unit;quantity?:string;size?:string;variant?:Variant|null;sellingPrice?:string;kind?:'BANK'|'CASH'};
+const isMaster=(source:PickerSource):source is MasterKind=>source==='products'||source==='customers'||source==='suppliers';
+const describe=(row:Option)=>row.classification?classLabels[row.classification]+' · '+measure(row.quantity,row.unit)+' on hand':[row.size,row.variant&&variantText(row.variant)].filter(Boolean).join(' · ') || (row.kind==='BANK'?'Bank account':row.kind==='CASH'?'Cash account':!row.isActive?'Inactive':'');
+const detail=(source:PickerSource,id:string,signal:AbortSignal)=>isMaster(source)?getMaster(source,id,signal):source==='materials'?resource<Option>('/materials/'+encodeURIComponent(id),'GET',undefined,signal):getRegister<Option>(source,id,signal);
+
+/// The server filters by one classification. Asking for several at once is only
+/// needed on a bill, where the one that cannot be bought is left out here.
+async function materials(classes:readonly MaterialClass[]|undefined,values:Record<string,string|number>,signal:AbortSignal) {
+  const result=await page<Option>('/materials'+apiQuery('/materials',{...values,classification:classes?.length===1?classes[0]:undefined}),signal);
+  return classes?{...result,data:result.data.filter(row=>classes.includes(row.classification!))}:result;
+}
+
+export function Picker({source,label,value,onChange,all=false,optional=false,disabled=false,classes,onResolved}:{
   source:PickerSource;label:string;value:string;onChange:(id:string,record?:Option)=>void;all?:boolean;optional?:boolean;disabled?:boolean;
+  /// For materials: the classifications that may be chosen.
+  classes?:readonly MaterialClass[];
+  /// Told about a record that was selected by its id before the picker opened.
+  onResolved?:(record:Option)=>void;
 }) {
   const id=useId();
   const root=useRef<HTMLDivElement>(null);
@@ -28,7 +41,7 @@ export function Picker({source,label,value,onChange,all=false,optional=false,dis
   const [result,setResult]=useState<{key:string;rows:Option[];pages:number;error?:string}>();
   const selection=selected?.source===source&&selected.record.id===value?selected.record:undefined;
   const status=all?'all':'active';
-  const key=JSON.stringify([source,search,number,status,attempt]);
+  const key=JSON.stringify([source,search,number,status,classes,attempt]);
   const current=result?.key===key?result:undefined;
   const rows=current?.rows??[];
 
@@ -37,7 +50,7 @@ export function Picker({source,label,value,onChange,all=false,optional=false,dis
     setLookupError('');
     const abort=new AbortController();
     void detail(source,value,abort.signal).then(record=>{
-      if(!abort.signal.aborted)setSelected({source,record});
+      if(!abort.signal.aborted){setSelected({source,record});onResolved?.(record);}
     }).catch(e=>{if(!abort.signal.aborted)setLookupError(e instanceof Error?e.message:'Could not load selected record.');});
     return()=>abort.abort();
   },[source,value,selection,attempt]);
@@ -48,6 +61,7 @@ export function Picker({source,label,value,onChange,all=false,optional=false,dis
     const timeout=setTimeout(()=>{
       const searchValue=search.trim();
       const load=isMaster(source)?listMasters(source,{search:searchValue,status,sort:'name',direction:'asc',page:number,pageSize:20},abort.signal)
+        :source==='materials'?materials(classes,{search:searchValue,status,page:number,pageSize:20},abort.signal)
         :page<Option>('/erp/registers/'+source+apiQuery('/erp/registers',{search:searchValue,status,page:number,pageSize:20}),abort.signal);
       void load.then(data=>{
         if(!abort.signal.aborted)setResult({key,rows:data.data,pages:data.meta.totalPages});
@@ -105,7 +119,7 @@ export function Picker({source,label,value,onChange,all=false,optional=false,dis
       <input ref={input} id={id} role="combobox" aria-expanded={open} aria-controls={open?id+'-list':undefined}
         aria-activedescendant={open&&rows[highlight]?id+'-option-'+highlight:undefined} aria-autocomplete="list" aria-haspopup="listbox"
         aria-required={!optional} aria-describedby={lookupError?id+'-lookup-error':undefined} disabled={disabled} autoComplete="off" maxLength={100}
-        value={open?search:selection?.name??''} placeholder={!open&&value?(lookupError?'Record unavailable':'Resolving selection…'):'Search by name'}
+        value={open?search:selection?productLabel(selection):''} placeholder={!open&&value?(lookupError?'Record unavailable':'Resolving selection…'):'Search by name'}
         onClick={start} onKeyDown={onKey} onChange={event=>{if(!open)start();setSearch(event.target.value);setNumber(1);setHighlight(-1);}}
         onInvalid={()=>{start();input.current?.focus();}}/>
       {optional&&value&&<Button variant="ghost" iconOnly size="sm" disabled={disabled} aria-label={'Clear '+label.toLowerCase()} onClick={()=>choose()}><X size={15}/></Button>}

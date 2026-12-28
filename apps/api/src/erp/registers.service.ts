@@ -5,7 +5,7 @@ import { DatabaseService } from '../database/database.service.js';
 import { paginated, paginationOffset, single, type Pagination } from '../common/pagination/pagination.js';
 import { literalSearch } from '../masters/master.schemas.js';
 import { conflict, day, found, lockPosting, post, requireActor, settingsDefault, type Tx } from './posting.js';
-import { accountSchema, accountUpdate, employeeSchema, employeeUpdate, categorySchema, categoryUpdate, type MasterQuery, text } from './erp.schemas.js';
+import { accountSchema, accountUpdate, employeeCreate, employeeUpdate, categoryCreate, categoryUpdate, type MasterQuery, text } from './erp.schemas.js';
 import { hashPassword, assertNewPassword } from '../auth/password.js';
 
 export const settingsSchema = z.strictObject({
@@ -68,25 +68,37 @@ export class RegistersService {
   createAccount(input: z.output<typeof accountSchema>, actorId: string) {
     return post(this.db(), 'ACCOUNT_CREATE', actorId, 'erp.write', input, async tx => {
       const {requestId, openingDate, ...data} = input;
-      return (await tx.paymentAccount.create({data: {...data, openingDate: day(openingDate), actorId}})).id;
+      const {id} = await tx.paymentAccount.create({data: {...data, openingDate: day(openingDate), actorId}});
+      await tx.businessAudit.create({data: {actorId, subjectId: id, action: 'ACCOUNT_CREATE'}});
+      return id;
     }, readAccount);
   }
 
-  async createEmployee(input: z.output<typeof employeeSchema>, actorId: string) {
-    return this.db().$transaction(async tx => {
-      await requireActor(tx, actorId, 'erp.write');
+  async createEmployee({requestId, ...input}: z.output<typeof employeeCreate>, actorId: string) {
+    const create = async (tx: Tx) => {
       const row = await tx.employee.create({data: {...input, joiningDate: day(input.joiningDate)}});
       await tx.businessAudit.create({data: {actorId, subjectId: row.id, action: 'EMPLOYEE_CREATE'}});
-      return single(row);
+      return row;
+    };
+    if (requestId) return post(this.db(), 'EMPLOYEE_CREATE', actorId, 'erp.write', {requestId, ...input},
+      async tx => (await create(tx)).id, (tx, id) => tx.employee.findUniqueOrThrow({where: {id}}));
+    return this.db().$transaction(async tx => {
+      await requireActor(tx, actorId, 'erp.write');
+      return single(await create(tx));
     });
   }
 
-  async createCategory(input: z.output<typeof categorySchema>, actorId: string) {
-    return this.db().$transaction(async tx => {
-      await requireActor(tx, actorId, 'erp.write');
+  async createCategory({requestId, ...input}: z.output<typeof categoryCreate>, actorId: string) {
+    const create = async (tx: Tx) => {
       const row = await tx.expenseCategory.create({data: input});
       await tx.businessAudit.create({data: {actorId, subjectId: row.id, action: 'CATEGORY_CREATE'}});
-      return single(row);
+      return row;
+    };
+    if (requestId) return post(this.db(), 'CATEGORY_CREATE', actorId, 'erp.write', {requestId, ...input},
+      async tx => (await create(tx)).id, (tx, id) => tx.expenseCategory.findUniqueOrThrow({where: {id}}));
+    return this.db().$transaction(async tx => {
+      await requireActor(tx, actorId, 'erp.write');
+      return single(await create(tx));
     });
   }
 
@@ -149,15 +161,21 @@ export class RegistersService {
 
   /// Which table an audit entry's subject lives in, inferred from the action.
   ///
-  /// subjectId is a bare string shared by five different kinds of record, so
+  /// subjectId is a bare string shared by several different kinds of record, so
   /// there is nothing to join on directly. The action is what says where to
   /// look, and settings carry a fixed id rather than a row reference.
-  private static readonly subjectKind: Record<string, 'user'|'employee'|'category'|'account'|'transaction'|'settings'> = {
+  private static readonly subjectKind: Record<string, 'user'|'employee'|'category'|'account'|'transaction'|'settings'|'product'|'customer'|'supplier'|'material'> = {
     USER_CREATE: 'user', USER_ACCESS_UPDATE: 'user', PASSWORD_CHANGE: 'user',
-    USER_PASSWORD_RESET: 'user', USER_MFA_RESET: 'user',
+    USER_PASSWORD_RESET: 'user', USER_MFA_RESET: 'user', USER_RECOVERED_OFFLINE: 'user',
+    SIGN_IN_WEB: 'user', SIGN_IN_PHONE: 'user', SIGN_OUT: 'user', SESSION_REVOKE: 'user',
+    AUTHENTICATOR_ENROL: 'user', RECOVERY_CODES_CREATE: 'user', RECOVERY_CODE_USE: 'user',
+    PRODUCT_CREATE: 'product', PRODUCT_UPDATE: 'product', PRODUCT_ACTIVATE: 'product', PRODUCT_DEACTIVATE: 'product',
+    CUSTOMER_CREATE: 'customer', CUSTOMER_UPDATE: 'customer', CUSTOMER_ACTIVATE: 'customer', CUSTOMER_DEACTIVATE: 'customer', CUSTOMER_PRICE_SET: 'customer',
+    SUPPLIER_CREATE: 'supplier', SUPPLIER_UPDATE: 'supplier', SUPPLIER_ACTIVATE: 'supplier', SUPPLIER_DEACTIVATE: 'supplier',
+    MATERIAL_CREATE: 'material', MATERIAL_UPDATE: 'material', MATERIAL_ACTIVATE: 'material', MATERIAL_DEACTIVATE: 'material',
     EMPLOYEE_CREATE: 'employee', EMPLOYEE_UPDATE: 'employee',
     CATEGORY_CREATE: 'category', CATEGORY_UPDATE: 'category',
-    ACCOUNT_UPDATE: 'account',
+    ACCOUNT_CREATE: 'account', ACCOUNT_UPDATE: 'account',
     PURCHASE_DRAFT_CANCEL: 'transaction', ALLOCATION_CREATE: 'transaction', ALLOCATION_RELEASE: 'transaction', DAMAGE_COST_CORRECTION: 'transaction',
     BUSINESS_SETTINGS_UPDATE: 'settings',
   };
@@ -190,19 +208,23 @@ export class RegistersService {
     // itself for no benefit on a page that usually touches one or two.
     const lookup = async <T>(ids: string[], run: (ids: string[]) => Promise<T[]>) => ids.length ? run(ids) : [];
     const actorIds = [...new Set(rows.map(row => row.actorId))].filter(value => uuid.test(value));
-    const [actors, users, employees, categories, accounts, transactions] = await Promise.all([
+    const [actors, users, employees, categories, accounts, transactions, products, customers, suppliers, materials] = await Promise.all([
       lookup(actorIds, ids => db.appUser.findMany({where: {id: {in: ids}}, select: {id: true, displayName: true}})),
       lookup(by('user'), ids => db.appUser.findMany({where: {id: {in: ids}}, select: {id: true, displayName: true}})),
       lookup(by('employee'), ids => db.employee.findMany({where: {id: {in: ids}}, select: {id: true, name: true}})),
       lookup(by('category'), ids => db.expenseCategory.findMany({where: {id: {in: ids}}, select: {id: true, name: true}})),
       lookup(by('account'), ids => db.paymentAccount.findMany({where: {id: {in: ids}}, select: {id: true, name: true}})),
       lookup(by('transaction'), ids => db.businessTransaction.findMany({where: {id: {in: ids}}, select: {id: true, number: true, kind: true}})),
+      lookup(by('product'), ids => db.product.findMany({where: {id: {in: ids}}, select: {id: true, name: true}})),
+      lookup(by('customer'), ids => db.customer.findMany({where: {id: {in: ids}}, select: {id: true, name: true}})),
+      lookup(by('supplier'), ids => db.supplier.findMany({where: {id: {in: ids}}, select: {id: true, name: true}})),
+      lookup(by('material'), ids => db.material.findMany({where: {id: {in: ids}}, select: {id: true, name: true}})),
     ]);
     const names = new Map<string, string>([
       ...users.map(row => [row.id, row.displayName] as const),
       ...employees.map(row => [row.id, row.name] as const),
       ...categories.map(row => [row.id, row.name] as const),
-      ...accounts.map(row => [row.id, row.name] as const),
+      ...[...accounts, ...products, ...customers, ...suppliers, ...materials].map(row => [row.id, row.name] as const),
       ...transactions.map(row => [row.id, `${row.kind} #${row.number}`] as const),
     ]);
     const actorNames = new Map(actors.map(row => [row.id, row.displayName]));

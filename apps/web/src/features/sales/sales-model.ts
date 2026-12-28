@@ -8,6 +8,7 @@ export function todayKarachi(now=new Date()) {
   const part = (type: string) => parts.find(p=>p.type===type)?.value??'';
   return `${part('year')}-${part('month')}-${part('day')}`;
 }
+export const dayBefore = (day:string) => new Date(Date.parse(day+'T00:00:00Z')-86400000).toISOString().slice(0,10);
 export function cents(value:string) {
   if (!/^(?:0|[1-9]\d{0,11})(?:\.\d{1,2})?$/.test(value)) throw new Error('Enter a valid PKR amount with at most two decimal places.');
   const [whole, fraction=''] = value.split('.');

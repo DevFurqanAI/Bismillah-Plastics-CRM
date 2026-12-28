@@ -10,7 +10,7 @@ test('API-02: real replies from every operation match the published contract', (
   await live.signIn(admin); // the browser variant of sign-in
   const patch = (path, body, status) => call(path, { method: 'PATCH', body, status });
   const cash = await act.account('CASH', '1000'), bank = await act.account('BANK'), category = await act.category();
-  const customer = await act.customer(), supplier = await act.supplier(), product = await act.product({ costPrice: '1.5', lowStockThreshold: 50 });
+  const customer = await act.customer(), supplier = await act.supplier(), product = await act.product({ variant: 'PURE', costPrice: '1.5', lowStockThreshold: 50 });
   const unknownCost = await act.product();
   const employee = await act.post('/erp/registers/employees', { name: 'Worker', joiningDate: today });
   await act.opening(product.id, 20); await act.opening(unknownCost.id, 5);
@@ -20,18 +20,25 @@ test('API-02: real replies from every operation match the published contract', (
   const sale = await act.invoice(customer.id, line), receipt = await act.receipt(sale.id, '3', bank.id);
   await act.post(`/sales/receipts/${receipt.id}/reverse`, { requestId: randomUUID(), date: today, notes: 'Undo' });
   await act.cancel(sale.id);
-  const bill = await act.transaction('PURCHASE', { supplierId: supplier.id, lines: line, draft: true });
+  const dana = await act.material('PURE_DANA', { lowStockThreshold: '5000' }), scrap = await act.material('SCRAP'), own = await act.material('RECYCLED_DANA_INTERNAL'), blue = await act.material('COLOUR', { unit: 'BAG' });
+  await act.materialOpening(scrap.id, '10.125'); await act.materialOpening(blue.id, '2.5');
+  const goods = [{ materialId: dana.id, quantity: '20.5', rate: '10.25' }, { categoryId: category.id, description: 'Freight', amount: '7' }];
+  const bill = await act.transaction('PURCHASE', { supplierId: supplier.id, lines: goods, draft: true });
   await act.post(`/erp/transactions/${bill.id}/receive`, { requestId: randomUUID(), paid: '5', accountId: cash.id });
-  const made = await act.transaction('PRODUCTION', { productId: product.id, quantity: 4, employeeId: employee.id });
+  const made = await act.transaction('PRODUCTION', { productId: product.id, quantity: 4, employeeId: employee.id, materials: [{ materialId: dana.id, quantity: '1.25' }, { materialId: blue.id, quantity: '0.5', basis: 'MEASURED' }] });
   await act.reverse(made.id);
+  await act.transaction('RECYCLING', { scrapId: scrap.id, scrapQuantity: '4', danaId: own.id, danaQuantity: '3.75' });
+  await act.transaction('MATERIAL_ADJUSTMENT', { materialId: scrap.id, quantity: '-0.125', notes: 'Weighed' });
+  await act.transaction('MATERIAL_DAMAGE', { materialId: scrap.id, quantity: '1', notes: 'Wet' });
+  await act.transaction('MATERIAL_COUNT', { materialId: scrap.id, countedQuantity: '5' });
   await act.transaction('EXPENSE', { categoryId: category.id, amount: '2', accountId: cash.id, notes: 'Tape' });
   await act.transaction('TRANSFER', { amount: '2', accountId: cash.id, destinationId: bank.id });
   // Returns, refunds, allocations and openings, with every optional part filled in.
   const paid = await act.invoice(customer.id, line, { received: '27.50', accountId: cash.id }), received = await call('/erp/transactions/' + bill.id);
-  const returns = [['/sales/invoices/' + paid.id, paid.lines[0].id], ['/erp/transactions/' + bill.id, received.data.lines[0].id]];
-  for (const [path, lineId] of returns) await call(path + '/return-quote', { method: 'POST', status: 200, body: { lines: [{ lineId, quantity: 1 }] } });
+  const returns = [['/sales/invoices/' + paid.id, paid.lines[0].id], ['/erp/transactions/' + bill.id, received.data.supplies[0].id]];
+  for (const [i, [path, lineId]] of returns.entries()) await call(path + '/return-quote', { method: 'POST', status: 200, body: { lines: [{ lineId, quantity: i ? '1.5' : 1 }] } });
   const back = await act.post(returns[0][0] + '/returns', { requestId: randomUUID(), date: today, notes: 'Back', refund: '2', accountId: cash.id, lines: [{ lineId: returns[0][1], quantity: 1, damagedQuantity: 1 }] });
-  await act.post(returns[1][0] + '/returns', { requestId: randomUUID(), date: today, notes: 'Back', lines: [{ lineId: returns[1][1], quantity: 1 }] });
+  await act.post(returns[1][0] + '/returns', { requestId: randomUUID(), date: today, notes: 'Back', lines: [{ lineId: returns[1][1], quantity: '1.5' }] });
   const matched = await act.post('/erp/allocations', { requestId: randomUUID(), sourceId: back.id, items: [{ invoiceId: draft.id, amount: '1' }] });
   await act.post(`/erp/allocations/${matched.allocations[0].id}/release`, { requestId: randomUUID(), notes: 'Undo' });
   await act.transaction('CUSTOMER_REFUND', { sourceId: back.id, amount: '1', accountId: cash.id });
@@ -54,6 +61,8 @@ test('API-02: real replies from every operation match the published contract', (
     await patch(`/${path}/${id}/status`, { isActive: true, revision: 1 }, 409);
     await call('/' + path);
   }
+  await patch('/materials/' + own.id, { name: 'Own dana', classification: 'RECYCLED_DANA_INTERNAL', unit: 'KG', revision: 1 });
+  await patch(`/materials/${own.id}/status`, { isActive: false, revision: 2 });
   await patch('/erp/registers/accounts/' + bank.id, { name: 'Renamed', revision: 1 });
   await patch('/erp/registers/employees/' + employee.id, { name: 'Worker', joiningDate: today, revision: 1 });
   await patch('/erp/registers/expense-categories/' + category.id, { name: 'Renamed', revision: 1 });
@@ -62,7 +71,7 @@ test('API-02: real replies from every operation match the published contract', (
     '/erp/registers/employees/' + employee.id, '/erp/registers/expense-categories/' + category.id, '/erp/users', '/erp/audit', '/erp/transactions', '/erp/transactions/' + bill.id,
     '/erp/requests/' + randomUUID(), '/erp/reports/summary', '/sales/invoices', '/sales/invoices/' + sale.id, '/sales/receipts', '/sales/receipts/' + receipt.id,
     '/sales/ledger/' + customer.id, `/sales/prices/${customer.id}`, `/sales/prices/${customer.id}/${product.id}`, `/sales/prices/${supplier.id}/${product.id}`,
-    '/finished-stock', `/finished-stock/${product.id}/movements`, '/access/me', '/access/users/summary', '/auth/me', '/auth/recovery', '/auth/sessions', '/health', '/health/ready',
+    '/materials', '/materials/report', '/materials/' + dana.id, `/materials/${dana.id}/movements`, '/finished-stock', `/finished-stock/${product.id}/movements`, '/access/me', '/access/users/summary', '/auth/me', '/auth/recovery', '/auth/sessions', '/health', '/health/ready',
     ...['customers/' + customer.id, 'suppliers/' + supplier.id, 'accounts/' + cash.id].map(path => '/erp/ledgers/' + path),
     ...['customer-sales', 'product-sales', 'supplier-purchases', 'product-production', 'employee-production', 'customer-balances', 'supplier-balances'].map(group => '/erp/reports/breakdown?group=' + group)]) await call(path);
   await call('/erp/requests/discard', { method: 'POST', status: 200, body: { requestId: randomUUID() } });

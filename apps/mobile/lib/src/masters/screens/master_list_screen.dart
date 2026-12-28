@@ -6,6 +6,7 @@ import '../../auth/auth_controller.dart';
 import '../../common/money.dart';
 import '../../common/widgets/app_shell.dart';
 import '../../common/widgets/async_view.dart';
+import '../../common/widgets/list_filters.dart';
 import '../../common/widgets/paged_list.dart';
 import '../master_models.dart';
 import '../master_repository.dart';
@@ -42,11 +43,23 @@ class MasterListScreen extends ConsumerWidget {
           header: ListFilterBar(
             query: query,
             total: value.total,
-            searchHint: 'Search ${kind.plural.toLowerCase()}…',
+            filters: ListFilters(
+              sorts: SortOption.masters,
+              choices: {
+                if (kind == MasterKind.products)
+                  'variant': ProductVariant.choice,
+              },
+            ),
+            searchHint: kind == MasterKind.products
+                ? 'Name or capacity, such as 5L…'
+                : 'Search ${kind.plural.toLowerCase()}…',
             onChanged: (next) =>
                 ref.read(masterQueryProvider(kind).notifier).update(next),
           ),
-          filtered: query.search.isNotEmpty || query.status != 'active',
+          filtered:
+              query.search.isNotEmpty ||
+              query.filterCount > 0 ||
+              query.status != 'active',
           emptyTitle: 'No ${kind.plural.toLowerCase()} yet',
           emptyMessage: query.search.isNotEmpty
               ? 'Nothing matches "${query.search}".'
@@ -125,6 +138,7 @@ class _MasterTile extends StatelessWidget {
     if (value is Product) {
       final parts = [
         if (value.size.isNotEmpty) value.size,
+        if (value.variant != null) value.variant!.label,
         if (value.costPrice != null)
           'Cost ${Money.formatPlain(value.costPrice)}',
       ];

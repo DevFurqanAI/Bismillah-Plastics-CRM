@@ -6,7 +6,10 @@ import '../../auth/auth_controller.dart';
 import '../../common/business_date.dart';
 import '../../common/widgets/app_shell.dart';
 import '../../common/widgets/async_view.dart';
+import '../../common/widgets/list_filters.dart';
 import '../../common/widgets/paged_list.dart';
+import '../../common/widgets/period_chips.dart';
+import '../../masters/master_models.dart';
 import '../sales_models.dart';
 import '../sales_repository.dart';
 
@@ -27,6 +30,7 @@ class InventoryScreen extends ConsumerWidget {
           tooltip: 'Stock records',
           onSelected: (route) => context.push(route),
           itemBuilder: (_) => [
+            const PopupMenuItem(value: '/materials', child: Text('Materials')),
             const PopupMenuItem(
               value: '/transactions/ADJUSTMENT',
               child: Text('Stock adjustments'),
@@ -53,11 +57,18 @@ class InventoryScreen extends ConsumerWidget {
           header: ListFilterBar(
             query: query,
             total: value.total,
-            searchHint: 'Search products…',
+            filters: ListFilters(
+              sorts: SortOption.names,
+              choices: {'variant': ProductVariant.choice},
+            ),
+            searchHint: 'Name or capacity, such as 5L…',
             onChanged: (next) =>
                 ref.read(stockQueryProvider.notifier).update(next),
           ),
-          filtered: query.search.isNotEmpty || query.status != 'active',
+          filtered:
+              query.search.isNotEmpty ||
+              query.filterCount > 0 ||
+              query.status != 'active',
           emptyTitle: 'No products tracked',
           // Inventory follows the product list and has no create action of its
           // own, so point at the place a product is actually added.
@@ -98,24 +109,23 @@ class _StockTile extends StatelessWidget {
         overflow: TextOverflow.ellipsis,
         style: const TextStyle(fontWeight: FontWeight.w500),
       ),
-      subtitle: level.lowStockThreshold == null
-          ? const Text('No low-stock alert set')
-          : Text('Alert at ${level.lowStockThreshold}'),
-      trailing: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          Text(
-            '${level.quantity}',
-            style: TextStyle(
-              fontWeight: FontWeight.w700,
-              fontSize: 16,
-              color: level.isLow ? scheme.error : null,
-            ),
-          ),
-          if (level.isLow)
-            Text('Low', style: TextStyle(fontSize: 11, color: scheme.error)),
-        ],
+      subtitle: Text(
+        [
+          if (level.isLow) 'Low',
+          if (level.size.isNotEmpty) level.size,
+          if (level.variant != null) level.variant!.label,
+          level.lowStockThreshold == null
+              ? 'No low-stock alert set'
+              : 'Alert at ${level.lowStockThreshold}',
+        ].join(' · '),
+      ),
+      trailing: Text(
+        '${level.quantity}',
+        style: TextStyle(
+          fontWeight: FontWeight.w700,
+          fontSize: 16,
+          color: level.isLow ? scheme.error : null,
+        ),
       ),
     );
   }
@@ -130,6 +140,7 @@ class _MovementsSheet extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final movements = ref.watch(movementsProvider(level.id));
+    final period = ref.watch(movementPeriodProvider(level.id));
     final theme = Theme.of(context);
 
     return SizedBox(
@@ -150,6 +161,14 @@ class _MovementsSheet extends ConsumerWidget {
               ],
             ),
           ),
+          PeriodChips(
+            value: period,
+            allowAll: true,
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            onChanged: ref
+                .read(movementPeriodProvider(level.id).notifier)
+                .select,
+          ),
           const Divider(height: 1),
           Expanded(
             child: switch (movements) {
@@ -159,6 +178,7 @@ class _MovementsSheet extends ConsumerWidget {
               ),
               AsyncData(:final value) => PagedListView<StockMovement>(
                 state: value,
+                filtered: period != null,
                 emptyTitle: 'No movements yet',
                 emptyMessage: 'Stock changes will appear here.',
                 onRefresh: ref

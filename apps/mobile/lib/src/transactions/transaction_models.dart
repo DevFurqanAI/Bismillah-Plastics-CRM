@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../common/business_date.dart';
 import '../common/money.dart';
+import '../materials/material_models.dart';
 import 'settlement.dart';
 
 /// The kinds behind /erp/transactions, discriminated on `kind`.
@@ -84,6 +85,20 @@ enum TxKind {
     'Opening balance correction',
     'TXN',
   ),
+  recycling('RECYCLING', 'Recycling', 'Recycling', 'TXN'),
+  materialAdjustment(
+    'MATERIAL_ADJUSTMENT',
+    'Material adjustments',
+    'Material adjustment',
+    'TXN',
+  ),
+  materialDamage(
+    'MATERIAL_DAMAGE',
+    'Damaged materials',
+    'Material damage',
+    'TXN',
+  ),
+  materialCount('MATERIAL_COUNT', 'Material counts', 'Material count', 'TXN'),
 
   /// A kind newer than this app. Shown as such, never as something it is not.
   unknown('', 'Other records', 'Record this app does not know', 'TXN');
@@ -107,14 +122,21 @@ enum TxKind {
 
   /// Moves stock rather than money.
   bool get isInventory =>
-      this == production || this == adjustment || this == damage;
+      this == production || this == adjustment || this == damage || isMaterial;
+
+  /// Moves materials alone, with no finished product on it.
+  bool get isMaterial => this == recycling || isCorrection;
+  bool get isCorrection =>
+      this == materialAdjustment ||
+      this == materialDamage ||
+      this == materialCount;
 
   /// Made from the document or credit it belongs to, never on its own.
   bool get isDerived => isReturn || isRefund || this == unknown;
   bool get isReturn => this == saleReturn || this == purchaseReturn;
   bool get isRefund => this == customerRefund || this == supplierRefund;
 
-  /// Carries product lines and a draft/receive lifecycle.
+  /// Carries material and service lines and a draft/receive lifecycle.
   bool get isBill => this == purchase;
 
   bool get needsSupplier =>
@@ -141,6 +163,8 @@ enum TxKind {
   bool get requiresNotes =>
       this == adjustment ||
       this == damage ||
+      this == materialAdjustment ||
+      this == materialDamage ||
       this == expense ||
       this == accountOpeningCorrection;
 
@@ -157,8 +181,10 @@ enum TxKind {
     saleReturn || purchaseReturn => Icons.assignment_return_outlined,
     customerRefund || supplierRefund => Icons.currency_exchange,
     production => Icons.precision_manufacturing_outlined,
-    adjustment => Icons.tune,
-    damage => Icons.report_gmailerrorred_outlined,
+    recycling => Icons.recycling,
+    materialCount => Icons.fact_check_outlined,
+    adjustment || materialAdjustment => Icons.tune,
+    damage || materialDamage => Icons.report_gmailerrorred_outlined,
     expense => Icons.receipt_long_outlined,
     contribution => Icons.savings_outlined,
     withdrawal => Icons.account_balance_wallet_outlined,
@@ -166,7 +192,7 @@ enum TxKind {
   };
 }
 
-/// A product line on a purchase bill.
+/// A finished product. On bills, only those from before materials.
 class TxLine {
   const TxLine({
     required this.id,
@@ -270,6 +296,7 @@ class Transaction {
     required this.reference,
     required this.notes,
     required this.lines,
+    this.supplies = const [],
     required this.payments,
     required this.reversesId,
     required this.reversalId,
@@ -311,6 +338,9 @@ class Transaction {
   final String reference;
   final String notes;
   final List<TxLine> lines;
+
+  /// Materials bought, used, made or corrected, and services on a bill.
+  final List<SupplyLine> supplies;
   final List<TxPayment> payments;
 
   /// Set when this row *is* a reversal of another transaction.
@@ -381,6 +411,44 @@ class Transaction {
 
   String get reference_ => '${kind.prefix}-$number';
 
+  /// Money moved between accounts has no party, category or product, so the
+  /// accounts are what tells one from another.
+  String get accounts => [?outgoingName, ?incomingName].join(' → ');
+
+  /// What it is about: the products, or else the materials and services.
+  String get items => lines.isNotEmpty
+      ? lines.map((line) => line.productName).join(', ')
+      : supplies.map((line) => line.description).join(', ');
+
+  /// How much stock it moved. Each quantity keeps its own unit; they are
+  /// listed, never added up.
+  String get stockMoved => kind.isMaterial
+      ? supplies
+            .map(
+              (line) => measure(
+                kind == TxKind.materialCount
+                    ? line.countedQuantity
+                    : line.quantity,
+                line.unit,
+              ),
+            )
+            .join(' → ')
+      : '${lines.firstOrNull?.quantity ?? 0}';
+
+  /// What production used, such as "Dana 12.5 kg, Blue 0.25 kg".
+  String get used => supplies.isEmpty
+      ? 'Not recorded'
+      : supplies.map((line) => '${line.description} ${line.size}').join(', ');
+
+  /// What to call this in a list. Never blank.
+  String get title => [
+    partyName,
+    categoryName ?? '',
+    items,
+    accounts,
+    kind.singular,
+  ].firstWhere((name) => name.isNotEmpty);
+
   /// The human-facing status, mirroring the web workspace's wording.
   String get statusLabel {
     if (isReversal) return 'Reversal';
@@ -391,7 +459,7 @@ class Transaction {
     if (fullyReturned) return 'Returned';
     return switch (paymentStatus) {
       'PAID' => settlements.any((row) => row.isActive) ? 'Settled' : 'Paid',
-      'UNPAID' => 'Received',
+      'UNPAID' => 'Unpaid',
       _ => 'Partially paid',
     };
   }
@@ -418,6 +486,7 @@ class Transaction {
           .whereType<Map>()
           .map((row) => TxLine.fromJson(row.cast<String, dynamic>()))
           .toList(),
+      supplies: parseList(json['supplies'], SupplyLine.fromJson),
       payments: ((json['payments'] as List?) ?? const [])
           .whereType<Map>()
           .map((row) => TxPayment.fromJson(row.cast<String, dynamic>()))

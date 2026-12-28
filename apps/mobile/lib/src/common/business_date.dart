@@ -85,6 +85,10 @@ class BusinessDate {
     final now = _nowInKarachi();
     return switch (preset) {
       DatePreset.today => DateRange(_format(now), _format(now)),
+      DatePreset.yesterday => DateRange(
+        _format(now.subtract(const Duration(days: 1))),
+        _format(now.subtract(const Duration(days: 1))),
+      ),
       DatePreset.thisWeek => DateRange(
         // ISO week: Monday start.
         _format(now.subtract(Duration(days: now.weekday - 1))),
@@ -104,6 +108,7 @@ class BusinessDate {
 
 enum DatePreset {
   today('Today'),
+  yesterday('Yesterday'),
   thisWeek('This week'),
   thisMonth('This month'),
   thisYear('This year');
@@ -112,11 +117,35 @@ enum DatePreset {
   final String label;
 }
 
+/// The days a screen covers: a preset, which moves with the calendar, or two
+/// chosen dates, which do not.
+class Period {
+  const Period(DatePreset this.preset) : _custom = null;
+  const Period.custom(DateRange range) : preset = null, _custom = range;
+
+  final DatePreset? preset;
+  final DateRange? _custom;
+
+  /// Worked out when asked, so "today" stays right past midnight.
+  DateRange get range => _custom ?? BusinessDate.rangeFor(preset!);
+
+  String get label => preset?.label ?? range.label;
+
+  @override
+  bool operator ==(Object other) =>
+      other is Period && other.preset == preset && other._custom == _custom;
+
+  @override
+  int get hashCode => Object.hash(preset, _custom);
+}
+
 class DateRange {
   const DateRange(this.from, this.to);
 
   final String from;
   final String to;
+
+  String get label => from == to ? from : '$from to $to';
 
   @override
   bool operator ==(Object other) =>

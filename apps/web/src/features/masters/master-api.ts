@@ -13,7 +13,7 @@ export async function request(path:string,method='GET',body?:object,signal?:Abor
  const timeout=new AbortController(),timer=setTimeout(()=>timeout.abort(),15000);
  const abort=()=>timeout.abort();signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();
  try{
-  const res=await fetch('/api/v1'+path,{method,credentials:'same-origin',cache:'no-store',signal:timeout.signal,headers:{Accept:'application/json','X-BP-Features':'settlement',...(method==='GET'?{}:{'Content-Type':'application/json','X-BP-Request':'1'})},...(body?{body:JSON.stringify(body)}:{})});
+  const res=await fetch('/api/v1'+path,{method,credentials:'same-origin',cache:'no-store',signal:timeout.signal,headers:{Accept:'application/json','X-BP-Features':'settlement,materials',...(method==='GET'?{}:{'Content-Type':'application/json','X-BP-Request':'1'})},...(body?{body:JSON.stringify(body)}:{})});
   const data:unknown=await res.json().catch(()=>null);
   if(!res.ok){
    const error=record(data)&&record(data.error)?data.error:{};
@@ -34,6 +34,7 @@ export function parseMaster(kind:MasterKind,x:unknown):MasterRecord{
  if(typeof x.id!=='string'||!/^[0-9a-f-]{36}$/i.test(x.id)||typeof x.isActive!=='boolean'||typeof x.revision!=='number'||!Number.isSafeInteger(x.revision)||x.revision<1)return fail();
  if(kind==='products'){
   if(typeof x.size !== 'string' || typeof x.sellingPrice !== 'string' ||
+     !(x.variant === undefined || x.variant === null || x.variant === 'PURE' || x.variant === 'RECYCLED') ||
      !(typeof x.costPrice === 'string' || x.costPrice === null) ||
      !(typeof x.lowStockThreshold === 'number' || x.lowStockThreshold === null)) return fail();
  }else for(const key of ['contactName','phone','email','address','city'])if(typeof x[key]!=='string')return fail();

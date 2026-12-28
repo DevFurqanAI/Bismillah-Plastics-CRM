@@ -25,15 +25,15 @@ final dashboardRepositoryProvider = Provider<DashboardRepository>(
 
 /// The range the dashboard is showing. Presets are resolved client-side
 /// because the server takes explicit from/to dates only.
-final dashboardPresetProvider = NotifierProvider<DashboardPreset, DatePreset>(
+final dashboardPresetProvider = NotifierProvider<DashboardPreset, Period>(
   DashboardPreset.new,
 );
 
-class DashboardPreset extends Notifier<DatePreset> {
+class DashboardPreset extends Notifier<Period> {
   @override
-  DatePreset build() => DatePreset.thisMonth;
+  Period build() => const Period(DatePreset.thisMonth);
 
-  void select(DatePreset preset) => state = preset;
+  void select(Period period) => state = period;
 }
 
 /// The summary for the selected range. Re-fetches when the preset changes.
@@ -46,9 +46,7 @@ class DashboardController extends AsyncNotifier<DashboardSummary> {
   @override
   Future<DashboardSummary> build() {
     final preset = ref.watch(dashboardPresetProvider);
-    return ref
-        .watch(dashboardRepositoryProvider)
-        .summary(BusinessDate.rangeFor(preset));
+    return ref.watch(dashboardRepositoryProvider).summary(preset.range);
   }
 
   /// Pull to refresh. Keeps the previous figures on screen while reloading
@@ -56,9 +54,7 @@ class DashboardController extends AsyncNotifier<DashboardSummary> {
   Future<void> refresh() async {
     final preset = ref.read(dashboardPresetProvider);
     state = await AsyncValue.guard(
-      () => ref
-          .read(dashboardRepositoryProvider)
-          .summary(BusinessDate.rangeFor(preset)),
+      () => ref.read(dashboardRepositoryProvider).summary(preset.range),
     );
   }
 }

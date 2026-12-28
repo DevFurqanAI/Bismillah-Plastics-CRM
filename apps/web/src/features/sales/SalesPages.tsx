@@ -1,5 +1,6 @@
 import { useListState } from '../../app/list-state';
-import { DateFilter,FilterBar,SearchInput } from '../../components/Filters';
+import { DateFilter,FilterBar,SearchInput,VariantFilter } from '../../components/Filters';
+import { variantText } from '../masters/master-model';
 import { ActionLink,useRecordNavigate } from '../../app/record-navigation';
 import { useState } from 'react';
 import { useParams } from 'react-router';
@@ -7,7 +8,7 @@ import { Button, Field, Notice, PageHeader, Panel, Status } from '../../componen
 import { DocumentForm, IssueForm, ReversalForm } from '../erp/document-form';
 import { resource } from '../erp/api';
 import { Allocations, ChildTable, ReturnForm } from '../erp/Settlement';
-import { businessDate, documentSort, invoiceStatus, listStatus, receiptStatus, recordId, sortDirection } from '../../app/query-contract';
+import { businessDate, documentSort, invoiceStatus, listStatus, productVariant, receiptStatus, recordId, sortDirection } from '../../app/query-contract';
 import { Back, DateField, Document, Notes, Pager, Picker, PrintButton, Result, SaveStatus, Table, isoDay,
   labelKind, money, useLoad, useSave } from '../erp/shared';
 import * as api from './sales-api';
@@ -25,7 +26,7 @@ export function SalesPage({mode}: {mode:'invoices'|'new'|'invoice'|'prices'|'sto
   const params=useParams();
   const navigate=useRecordNavigate();
   if (mode==='new') return <section><PageHeader title="New sales invoice" actions={<Back to="/sales"/>}/>
-    <DocumentForm purchase={false} back="/sales" submit={api.postInvoice} done={row=>navigate('/sales/invoices/'+row.id,{replace:true})}/></section>;
+    <DocumentForm back="/sales" submit={api.postInvoice} done={row=>navigate('/sales/invoices/'+row.id,{replace:true})}/></section>;
   if (mode==='invoice'&&params.id) return <InvoiceDetail key={params.id} id={params.id}/>;
   if (mode==='receipt'&&params.id) return <ReceiptDetail key={params.id} id={params.id}/>;
   if (mode==='prices') return <Prices/>;
@@ -157,22 +158,24 @@ function ReceiptDetail({id}: {id:string}) {
 }
 
 function Inventory() {
-  const [{page,size,search,status,direction},set]=useListState({page:1,size:20,search:'',status:'active',direction:'asc'},
-    {status:listStatus,direction:sortDirection});
-  const filters={search,status:['active','inactive'].includes(status)?status:'all',direction:direction==='desc'?'desc' as const:'asc' as const};
+  const [{page,size,search,status,variant,direction},set]=useListState({page:1,size:20,search:'',status:'active',variant:'',direction:'asc'},
+    {status:listStatus,variant:productVariant,direction:sortDirection});
+  const filters={search,variant,status:['active','inactive'].includes(status)?status:'all',direction:direction==='desc'?'desc' as const:'asc' as const};
   const load=useLoad(s=>api.listStocks(page,size,s,filters),JSON.stringify([page,size,filters]));
-  return <section><PageHeader title="Inventory" actions={<>
-    <ActionLink to="/stock-adjustments">Adjustments</ActionLink><ActionLink to="/damaged-stock">Damaged stock</ActionLink>
+  return <section><PageHeader title="Inventory" description="Finished products only. Dana, scrap and colour are under Materials." actions={<>
+    <ActionLink to="/materials">Materials</ActionLink>    <ActionLink to="/stock-adjustments">Adjustments</ActionLink><ActionLink to="/damaged-stock">Damaged stock</ActionLink>
     <ActionLink variant="primary" to="/finished-stock/opening">Opening stock</ActionLink>
-  </>}/><Panel><FilterBar active={!!search||status!=='active'} onClear={()=>set({search:'',status:'active',page:1})}>
-    <SearchInput label="Search products" value={search} onChange={search=>set({search,page:1})}/>
+  </>}/><Panel><FilterBar active={!!search||!!variant||status!=='active'} onClear={()=>set({search:'',variant:'',status:'active',page:1})}>
+    <SearchInput label="Search products" placeholder="Name or capacity, such as 5L…" value={search} onChange={search=>set({search,page:1})}/>
+    <VariantFilter value={variant} onChange={variant=>set({variant,page:1})}/>
     <label className="ui-field">Status<select value={status} onChange={e=>set({status:e.target.value,page:1})}>
       <option value="active">Active</option><option value="inactive">Inactive</option><option value="all">All records</option>
     </select></label>
   </FilterBar><Result load={load}>{result=><><Table rows={result.data} rowHref={r=>'/products/'+r.id} sort="name" direction={filters.direction} onSort={()=>set({direction:filters.direction==='asc'?'desc':'asc',page:1})}
-    filtered={!!search||status!=='active'} emptyTitle="No products yet" emptyDescription="Inventory follows the product list. Add a product to begin tracking stock."
+    filtered={!!search||!!variant||status!=='active'} emptyTitle="No products yet" emptyDescription="Inventory follows the product list. Add a product to begin tracking stock."
     emptyAction={<ActionLink variant="primary" to="/products/new">Add product</ActionLink>} columns={[
     {key:'product',label:'Product',sort:'name',render:r=>r.name},
+    {key:'size',label:'Size',render:r=>r.size||'—'},{key:'variant',label:'Made from',render:r=>variantText(r.variant)},
     {key:'quantity',label:'On hand',render:r=>r.stock?.quantity??0},
     {key:'threshold',label:'Low-stock threshold',render:r=>r.lowStockThreshold??'—'},
     {key:'status',label:'Status',render:r=><Status tone={!r.isActive?'neutral':r.lowStockThreshold!==null&&(r.stock?.quantity??0)<=r.lowStockThreshold?'warning':'success'}>
@@ -225,7 +228,7 @@ function CurrentPrices({customer,product}: {customer:string;product:string}) {
   const load=useLoad(s=>api.listPrices(customer,page,s,size),[customer,page,size].join('/'));
   return <><Panel title="Rates per unit"><Result load={load}>{r=><><Table rows={r.data.map(p=>({...p,id:p.productId}))}
     emptyTitle="No agreed prices" emptyDescription="This customer is invoiced at each product’s standard selling price until a rate is set here." columns={[
-    {key:'name',label:'Product',render:p=>p.product.name},{key:'price',label:'Rate',render:p=>money(p.rate)},
+    {key:'name',label:'Product',render:p=>p.product.name},{key:'size',label:'Size',render:p=>p.product.size||'—'},{key:'variant',label:'Made from',render:p=>variantText(p.product.variant)},{key:'price',label:'Rate',render:p=>money(p.rate)},
   ]}/><Pager meta={r.meta} change={(pricePage,priceSize)=>set({pricePage,priceSize})}/></>}</Result></Panel>
     {product&&<PriceEditor key={customer+product} customer={customer} product={product} done={load.retry}/>}</>;
 }

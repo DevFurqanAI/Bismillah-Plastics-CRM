@@ -14,6 +14,7 @@ import 'masters/master_models.dart';
 import 'masters/screens/master_detail_screen.dart';
 import 'masters/screens/master_form_screen.dart';
 import 'masters/screens/master_list_screen.dart';
+import 'materials/material_screens.dart';
 import 'administration/administration_screen.dart';
 import 'registers/register_models.dart';
 import 'registers/screens/register_list_screen.dart';
@@ -148,6 +149,29 @@ final routerProvider = Provider<GoRouter>((ref) {
             path: ':id',
             builder: (context, state) =>
                 InvoiceDetailScreen(id: state.pathParameters['id']!),
+          ),
+        ],
+      ),
+      GoRoute(
+        path: '/materials',
+        builder: (context, state) => const MaterialListScreen(),
+        routes: [
+          GoRoute(
+            path: 'new',
+            builder: (context, state) => const MaterialFormScreen(),
+          ),
+          GoRoute(
+            path: 'opening',
+            builder: (context, state) => const MaterialOpeningScreen(),
+          ),
+          GoRoute(
+            path: 'report',
+            builder: (context, state) => const MaterialReportScreen(),
+          ),
+          GoRoute(
+            path: ':id',
+            builder: (context, state) =>
+                MaterialDetailScreen(id: state.pathParameters['id']!),
           ),
         ],
       ),

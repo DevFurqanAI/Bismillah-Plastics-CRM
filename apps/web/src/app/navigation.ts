@@ -9,6 +9,7 @@ const entries = [
   {path:'/supplier-payments',label:'Supplier payments',group:'Purchases',permission:'erp.read',icon:'payments'},
   {path:'/supplier-ledgers',label:'Supplier ledgers',group:'Purchases',permission:'erp.read',icon:'ledger'},
   {path:'/products',label:'Products',group:'Operations',permission:'products.read',icon:'products'},
+  {path:'/materials',label:'Materials',group:'Operations',permission:'products.read',icon:'materials'},
   {path:'/finished-stock',label:'Inventory',group:'Operations',permission:'stock.read',icon:'inventory'},
   {path:'/production',label:'Production',group:'Operations',permission:'erp.read',icon:'production'},
   {path:'/employees',label:'Employees',group:'Operations',permission:'erp.read',icon:'customers'},
@@ -28,7 +29,8 @@ export function navigation(access:{role:string;permissions:readonly string[]}) {
 }
 const labels:Record<string,string>={
   '/account':'My profile','/security':'Account security','/transactions':'Transaction','/sales/receipts':'Invoice receipts','/sales/prices':'Customer prices',
-  '/expense-categories':'Expense categories','/stock-adjustments':'Stock adjustments','/damaged-stock':'Damaged stock','/contributions':'Owner contributions','/withdrawals':'Owner withdrawals',
+  '/expense-categories':'Expense categories','/stock-adjustments':'Stock adjustments','/damaged-stock':'Damaged stock',
+  '/recycling':'Recycling','/material-adjustments':'Material adjustments','/material-damage':'Damaged materials','/material-counts':'Material counts','/contributions':'Owner contributions','/withdrawals':'Owner withdrawals',
   '/sales-returns':'Sales returns','/purchase-returns':'Purchase returns','/customer-refunds':'Customer refunds','/supplier-refunds':'Supplier refunds',
 };
 export function pageLabel(path:string, access:{role:string;permissions:readonly string[]}) {

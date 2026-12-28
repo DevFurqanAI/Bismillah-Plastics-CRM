@@ -26,7 +26,7 @@ export class SalesController {
  @ApiOperation({summary:'Set a customer-specific product price (optimistic concurrency)'})
  @ApiZodBody(priceSchema,'Pass `expectedRevision: 0` when no price exists yet.')
  @ApiRecord('The saved customer price.', contract.price)
- price(@Body(new SchemaPipe(priceSchema)) input:PriceInput){return this.service.savePrice(input);}
+ price(@Body(new SchemaPipe(priceSchema)) input:PriceInput,@CurrentIdentity() user:Identity){return this.service.savePrice(input,user.data.id);}
  @Get('invoices') @RequireAccess({permissions:['sales.read']})
  @ApiOperation({summary:'List sales invoices with filtering, sorting and pagination'})
  @ApiPage('A page of invoices. Act on `effectiveStatus`, `outstanding`, `acceptsPayment` and `reversible`, not on `state` alone.', contract.invoice)

@@ -6,6 +6,7 @@ expenses, account transfers, ledgers and reporting. It runs as one backend
 serving two clients — a React web workspace and a Flutter Android app.
 
 **Version 1.2.0-dev.1 — a development build.** See the
+[latest review](docs/review-2026-12-28.md) and the
 [remediation register](docs/remediation.md) for what has been verified, the
 [draft release notes](docs/release-notes-1.2.0.md), and [Deployment](#deployment) before going live.
 
@@ -40,7 +41,7 @@ npm install
 cp apps/api/.env.example apps/api/.env   # then fill in DATABASE_URL
 npm run auth:mfa:key                     # writes the MFA key into .env
 npm run db:deploy                        # apply migrations
-npm run auth:bootstrap                   # create the first owner account
+npm run auth:bootstrap                   # create the first Super Admin account
 ```
 
 Then run the two halves in separate terminals:
@@ -95,7 +96,8 @@ database `apps/api/.env` names.** Check it first.
   by `npm run auth:bootstrap`; further accounts come from Administration. A
   Super Admin can set a temporary password or clear a lost authenticator for
   someone else, never for themselves — your own credentials change through
-  Account security, which requires a current authenticator code.
+  Account security, which requires a current authenticator code. A sole Super
+  Admin who is locked out needs [`auth:recover-admin`](docs/recovery.md).
 
 ## Deployment
 

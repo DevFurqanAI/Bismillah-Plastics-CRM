@@ -22,6 +22,29 @@ enum MasterKind {
       MasterKind.values.firstWhere((kind) => kind.path == path);
 }
 
+/// Cans of pure and of recycled dana are separate products, each with its own
+/// stock, price and cost.
+enum ProductVariant {
+  pure('PURE', 'Pure dana'),
+  recycled('RECYCLED', 'Recycled dana');
+
+  const ProductVariant(this.wire, this.label);
+
+  final String wire;
+  final String label;
+
+  ProductVariant get other => this == pure ? recycled : pure;
+
+  static ProductVariant? fromWire(Object? wire) =>
+      values.where((variant) => variant.wire == wire).firstOrNull;
+
+  /// For list filters, by the API's values.
+  static final choice = (
+    'Made from',
+    {for (final v in values) v.wire: v.label, 'NONE': 'Not set'},
+  );
+}
+
 /// Fields common to every master record.
 abstract class MasterRecord {
   const MasterRecord({
@@ -49,12 +72,31 @@ class Product extends MasterRecord {
     required super.isActive,
     required super.revision,
     required this.size,
+    this.variant,
     required this.sellingPrice,
     required this.costPrice,
     required this.lowStockThreshold,
   });
 
   final String size;
+
+  /// Null until somebody says. It cannot be produced before then.
+  final ProductVariant? variant;
+
+  /// The name the server puts on documents, so a pure and a recycled can of
+  /// one name are never confused once chosen.
+  String get label {
+    final word = switch (variant) {
+      ProductVariant.pure => 'Pure',
+      ProductVariant.recycled => 'Recycled',
+      null => '',
+    };
+    return word.isEmpty ||
+            RegExp('\\b$word\\b', caseSensitive: false).hasMatch(name)
+        ? name
+        : '$name ($word)';
+  }
+
   final Decimal sellingPrice;
 
   /// Null when no cost has been entered. Without it the server cannot report
@@ -69,6 +111,7 @@ class Product extends MasterRecord {
     isActive: json['isActive'] as bool? ?? true,
     revision: json['revision'] as int? ?? 1,
     size: json['size'] as String? ?? '',
+    variant: ProductVariant.fromWire(json['variant']),
     sellingPrice: Money.parse(json['sellingPrice']),
     costPrice: Money.parseNullable(json['costPrice']),
     lowStockThreshold: json['lowStockThreshold'] as int?,

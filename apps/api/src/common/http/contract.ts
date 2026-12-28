@@ -12,6 +12,9 @@ const text = z.string();
 const count = z.number().int();
 const nullable = <T extends z.ZodType>(schema: T) => schema.nullable();
 const money = z.string().regex(/^-?\d+(\.\d{1,2})?$/).describe('Exact PKR amount as a decimal string, with up to two decimal places. Never parse as a float.');
+const amount = z.string().regex(/^-?\d+(\.\d{1,3})?$/).describe('Exact quantity in the material’s own unit as a decimal string, with up to three decimal places. Never parse as a float, and never add quantities of different units.');
+const classification = z.enum(['PURE_DANA', 'RECYCLED_DANA_PURCHASED', 'RECYCLED_DANA_INTERNAL', 'SCRAP', 'COLOUR', 'OTHER']);
+const unit = z.enum(['KG', 'G', 'L', 'PIECE', 'BAG', 'ROLL']);
 const wholeText = z.string().regex(/^-?\d+$/).describe('Whole number as a string, because totals can exceed 32 bits.');
 const timestamp = z.string().meta({ format: 'date-time', description: 'UTC timestamp.' });
 const recordDate = z.string().regex(/^\d{4}-\d{2}-\d{2}T00:00:00\.000Z$/)
@@ -28,7 +31,8 @@ const decisions = {
   reversible: z.boolean().describe('Whether it can be cancelled or reversed now. False while payments, allocations, refunds or returns stand against it.'),
 };
 const kinds = ['PURCHASE', 'SUPPLIER_PAYMENT', 'CUSTOMER_PAYMENT', 'SUPPLIER_OPENING', 'CUSTOMER_OPENING', 'PRODUCTION', 'ADJUSTMENT', 'DAMAGE', 'EXPENSE', 'CONTRIBUTION', 'WITHDRAWAL', 'TRANSFER',
-  'SALE_RETURN', 'PURCHASE_RETURN', 'CUSTOMER_REFUND', 'SUPPLIER_REFUND', 'CUSTOMER_OPENING_CREDIT', 'SUPPLIER_OPENING_ADVANCE', 'ACCOUNT_OPENING_CORRECTION'] as const;
+  'SALE_RETURN', 'PURCHASE_RETURN', 'CUSTOMER_REFUND', 'SUPPLIER_REFUND', 'CUSTOMER_OPENING_CREDIT', 'SUPPLIER_OPENING_ADVANCE', 'ACCOUNT_OPENING_CORRECTION',
+  'RECYCLING', 'MATERIAL_ADJUSTMENT', 'MATERIAL_DAMAGE', 'MATERIAL_COUNT'] as const;
 const kind = z.enum(kinds);
 const issuedAs = nullable(z.object({ business: z.object({ name: text, address: text, phone: text, email: text, footer: text }),
   party: nullable(z.object({ name: text, address: text, city: text, phone: text, email: text })) }))
@@ -55,12 +59,18 @@ export const access = z.object({ role: z.enum(['SUPER_ADMIN', 'OWNER']), permiss
 export const userSummary = z.array(z.object({ role: z.enum(['SUPER_ADMIN', 'OWNER']), isActive: z.boolean(), count }));
 
 const master = { id, name: text, notes: text, isActive: z.boolean(), revision: count, createdAt: timestamp, updatedAt: timestamp };
-export const productWrite = z.object({ ...master, size: text, sellingPrice: money, costPrice: nullable(money).describe('Null when the cost is unknown. Unknown is not zero.'), lowStockThreshold: nullable(count) });
+const variant = nullable(z.enum(['PURE', 'RECYCLED'])).describe('Made from pure or recycled dana. Null when not yet classified.');
+export const productWrite = z.object({ ...master, size: text, variant, sellingPrice: money, costPrice: nullable(money).describe('Null when the cost is unknown. Unknown is not zero.'), lowStockThreshold: nullable(count) });
 export const product = productWrite.extend({ stock: nullable(z.object({ quantity: count })) });
+export const material = z.object({ ...master, classification, unit, quantity: amount.describe('Stock on hand, in `unit`.'), lowStockThreshold: nullable(amount) });
+export const materialMovement = z.object({ id, materialId: id, transactionId: nullable(id), requestId: nullable(id), date: recordDate, kind: text, quantity: amount, notes: text, actorId: id, createdAt: timestamp });
+export const materialMovementRow = materialMovement.extend({ actorName: nullable(text) });
+export const materialReport = z.object({ id, name: text, classification, unit, opening: amount.describe('Before the first day, plus opening stock recorded in the period.'), purchased: amount, returned: amount.describe('Sent back to suppliers.'),
+  recycled: amount.describe('Made here from scrap.'), used: amount.describe('Used in production or recycling. Production quantities are usually estimates.'), damaged: amount, adjusted: amount.describe('Adjustments and physical counts.'), closing: amount });
 export const party = z.object({ ...master, contactName: text, phone: text, email: text, address: text, city: text });
 
 export const price = z.object({ customerId: id, productId: id, rate: nullable(money), legacyBundleRate: nullable(money).describe('Rate per bundle from before the unit cutover. Never use it as a unit rate.'), revision: count, updatedAt: timestamp });
-export const pricedProduct = price.extend({ product: z.object({ id, name: text, isActive: z.boolean() }) });
+export const pricedProduct = price.extend({ product: z.object({ id, name: text, size: text, variant, isActive: z.boolean() }) });
 const invoiceFields = {
   id, number: count, requestId: id, customerId: id, customerName: text, date: recordDate, total: money, state,
   subtotal: nullable(money), discount: money, charges: money, postedBy: nullable(id), postedAt: nullable(timestamp),
@@ -87,7 +97,7 @@ export const invoiceDetail = z.object({ ...invoiceFields, ...decisions, issuedAs
   receipts: z.array(z.object(receiptFields)), returns: z.array(child).describe('Partial returns against this invoice.'), allocations: z.array(allocation) });
 export const receipt = z.object({ ...receiptFields, invoice: z.object({ customerName: text, number: count }) });
 
-export const stockLevel = z.object({ id, name: text, isActive: z.boolean(), lowStockThreshold: nullable(count), stock: nullable(z.object({ quantity: count })) });
+export const stockLevel = z.object({ id, name: text, size: text, variant, isActive: z.boolean(), lowStockThreshold: nullable(count), stock: nullable(z.object({ quantity: count })) });
 export const movement = z.object({ id, productId: id, invoiceId: nullable(id), requestId: nullable(id), date: recordDate, kind: text, quantity: count,
   cansPerBundle: nullable(count), notes: text, actorId: id, createdAt: timestamp, transactionId: nullable(id) });
 export const movementRow = movement.extend({ units: count.describe('Movement in single units.'), actorName: nullable(text) });
@@ -104,6 +114,12 @@ export const transaction = z.object({
       .describe('On damage posted without a cost: costs supplied later, oldest first. The last one is used in reports; `unitCost` stays null.'),
     damagedQuantity: count.describe('On a sales return: how many of `quantity` came back unsaleable and did not enter stock.'),
     returned: count.describe('On a purchase bill: how many have been sent back in returns that still stand.') })),
+  supplies: z.array(z.object({ id, transactionId: id, position: count, materialId: nullable(id), categoryId: nullable(id), category: named,
+    description: text.describe('The material’s name when this was recorded, or what the service was.'), classification: nullable(classification), unit: nullable(unit),
+    quantity: amount.describe('Signed: negative leaves stock.'), rate: money, total: money, discount: money, charges: money,
+    basis: z.enum(['ENTERED', 'ESTIMATED', 'MEASURED', 'COUNTED']).describe('How the quantity is known. Production records estimates unless told otherwise.'),
+    bookQuantity: nullable(amount), countedQuantity: nullable(amount), purchaseLineId: nullable(id), returned: amount }))
+    .describe('Materials bought, used, made or corrected, and services on a bill. `lines` holds finished products only.'),
   category: named, employee: named, incoming: named, outgoing: named,
   payments: z.array(z.object({ id, number: count, amount: money, reversesId: nullable(id), date: recordDate })), reversal: link,
   invoiceId: nullable(id), invoice: link.describe('On a sales return: the invoice it came from.'),
@@ -118,6 +134,8 @@ export const transaction = z.object({
 export const returnQuote = z.object({ subtotal: money, discount: money, charges: money, amount: money.describe('What the return is worth.'),
   appliedToBalance: money.describe('Taken off what the document still has outstanding.'), excess: money.describe('The rest: kept as credit, or refunded in part or whole.'),
   lines: z.array(z.object({ lineId: id, quantity: count, total: money, discount: money, charges: money, net: money })) });
+export const purchaseReturnQuote = returnQuote.extend({ lines: z.array(z.object({ lineId: id, quantity: z.union([count, amount]).describe('As a decimal string for materials, a whole number for finished products.'),
+  total: money, discount: money, charges: money, net: money })) });
 export const openItem = z.object({ kind: z.enum(['INVOICE', ...kinds]), id, number: count, date: calendarDate, amount: money, remaining: money.describe('Still outstanding on a document, or still unallocated on a credit.') });
 export const openItemExtras = { name: text, owed: money.describe('Outstanding on all open documents.'), unallocated: money.describe('All payments and credits not yet allocated or refunded.'),
   balance: money.describe('The ledger balance. Always `owed` minus `unallocated`.') };
@@ -138,7 +156,8 @@ const labelled = z.array(z.object({ label: text, amount: money }));
 export const summary = z.object({
   asOf: calendarDate.describe('The day whose close `positions`, `stock` and `lowStock` describe.'),
   costBasis: z.literal('STANDARD_COST_AT_SALE'), valuationBasis: z.literal('CURRENT_STANDARD_COST'),
-  financial: z.object({ sales: money, returns: money, discounts: money, purchases: money, expenses: money, cogs: nullable(money), gross: nullable(money), net: nullable(money).describe('`gross` - `inventoryLoss` - `expenses`. An estimate, from standard costs.'),
+  financial: z.object({ sales: money, returns: money, discounts: money, purchases: money.describe('All supplier bills less returns, as in the supplier ledgers. Not part of `net`.'), expenses: money.describe('Recorded expenses and `billedExpenses`.'),
+    billedExpenses: money.describe('Services and unstocked supplies on supplier bills. Also inside `purchases`.'), cogs: nullable(money), gross: nullable(money), net: nullable(money).describe('`gross` - `inventoryLoss` - `expenses`. An estimate, from standard costs.'),
     inventoryLoss: nullable(money).describe('Standard cost of damaged stock and of returned goods that could not be resold. Null when any of it has no recorded cost. Not part of `cogs` or `expenses`.'),
     inventoryLossKnown: money.describe('The part of the loss whose cost is recorded.'),
     uncostedLosses: count.describe('How many loss entries have no recorded cost.') }),
@@ -150,6 +169,7 @@ export const summary = z.object({
     supplierUnallocated: money.describe('The same for suppliers.') }),
   stock: z.object({ quantity: wholeText, tracked: count, low: count, valuation: nullable(money) }),
   lowStock: z.array(z.object({ id, name: text, quantity: count, threshold: count })),
+  lowMaterials: z.array(z.object({ id, name: text, unit, quantity: amount, threshold: amount })),
   trend: z.array(z.object({ date: calendarDate, sales: money, purchases: money, expenses: money, production: wholeText })),
   expenses: labelled, cashFlow: labelled,
 });

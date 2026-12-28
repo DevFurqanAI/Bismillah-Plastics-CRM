@@ -8,6 +8,12 @@ import '../after_posting.dart';
 import '../business_date.dart';
 import 'async_view.dart';
 
+/// What to say when the phone refused to store an unconfirmed entry.
+const notKept =
+    'This phone could not store the entry, so it is forgotten if the app '
+    'closes. Try again now. If the app does close, look for the entry in the '
+    'CRM before entering it again: it may already be saved.';
+
 /// Sends a posting and stays with it until its result is known or the user
 /// chooses to settle it later.
 ///
@@ -28,6 +34,7 @@ Future<SubmissionOutcome> submitPosting(
     if (outcome.failure.isUnauthorized || !context.mounted) break;
     // Read once: the dialog may be redrawn while closing, after a new outcome.
     final reason = outcome.failure.message;
+    final kept = outcome.keptOnDevice;
     final again = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
@@ -38,12 +45,13 @@ Future<SubmissionOutcome> submitPosting(
           content: Text(
             '$reason\n\n'
             '$label may or may not have been saved. Trying again is safe: it '
-            'will not be recorded twice.',
+            'will not be recorded twice.'
+            '${kept ? '' : '\n\n$notKept'}',
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialog, false),
-              child: const Text('Leave for later'),
+              child: Text(kept ? 'Leave for later' : 'Close'),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(dialog, true),
@@ -73,8 +81,14 @@ bool reportPosting(
       return true;
     case SubmissionRejected(:final failure):
       showApiError(context, failure);
-    case SubmissionUnresolved():
-      showSuccess(context, 'Kept under Unconfirmed entries.');
+    case SubmissionUnresolved(:final keptOnDevice):
+      showSuccess(
+        context,
+        keptOnDevice
+            ? 'Kept under Unconfirmed entries.'
+            : 'Not confirmed. Keep the app open and finish it under '
+                  'Unconfirmed entries.',
+      );
   }
   return false;
 }
@@ -99,6 +113,12 @@ class UnconfirmedBanner extends ConsumerWidget {
               : '$count entries are not confirmed',
           style: TextStyle(color: scheme.onErrorContainer),
         ),
+        subtitle: ref.read(submissionsProvider.notifier).keptOnDevice
+            ? null
+            : Text(
+                'Forgotten if the app closes',
+                style: TextStyle(color: scheme.onErrorContainer),
+              ),
         trailing: Icon(Icons.chevron_right, color: scheme.onErrorContainer),
         onTap: () => context.push('/unconfirmed'),
       ),
@@ -199,6 +219,13 @@ class _UnconfirmedScreenState extends ConsumerState<UnconfirmedScreen> {
                   'will not be saved again.',
                   style: theme.textTheme.bodySmall,
                 ),
+                if (!ref.read(submissionsProvider.notifier).keptOnDevice) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    notKept,
+                    style: TextStyle(color: theme.colorScheme.error),
+                  ),
+                ],
                 const SizedBox(height: 12),
                 for (final item in items)
                   Card(

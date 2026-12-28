@@ -13,10 +13,19 @@ import '../master_repository.dart';
 
 /// Create or edit a master record. [existing] null means create.
 class MasterFormScreen extends ConsumerStatefulWidget {
-  const MasterFormScreen({super.key, required this.kind, this.existing});
+  const MasterFormScreen({
+    super.key,
+    required this.kind,
+    this.existing,
+    this.like,
+  });
 
   final MasterKind kind;
   final MasterRecord? existing;
+
+  /// For a new product, the one this is the other variant of. The shared
+  /// details are carried over; prices, cost and stock are its own.
+  final Product? like;
 
   @override
   ConsumerState<MasterFormScreen> createState() => _MasterFormScreenState();
@@ -32,9 +41,12 @@ class _MasterFormScreenState extends ConsumerState<MasterFormScreen> {
   /// What the form held when it opened. Taken in [initState]: a lazy field would
   /// be read for the first time on the way out, after the edits.
   late final String _initial;
+  ProductVariant? _variant;
 
-  String _snapshot() =>
-      _fields.values.map((controller) => controller.text).join('');
+  String _snapshot() => [
+    _variant?.wire,
+    for (final controller in _fields.values) controller.text,
+  ].join('\u0000');
 
   bool _hasChanges() => !_submitted && _snapshot() != _initial;
 
@@ -47,12 +59,14 @@ class _MasterFormScreenState extends ConsumerState<MasterFormScreen> {
     final existing = widget.existing;
     final product = existing is Product ? existing : null;
     final party = existing is Party ? existing : null;
+    final like = widget.like;
+    _variant = product?.variant ?? like?.variant?.other;
 
     _fields = {
-      'name': TextEditingController(text: existing?.name ?? ''),
-      'notes': TextEditingController(text: existing?.notes ?? ''),
+      'name': TextEditingController(text: (existing ?? like)?.name ?? ''),
+      'notes': TextEditingController(text: (existing ?? like)?.notes ?? ''),
       if (_isProduct) ...{
-        'size': TextEditingController(text: product?.size ?? ''),
+        'size': TextEditingController(text: (product ?? like)?.size ?? ''),
         'sellingPrice': TextEditingController(
           text: product == null ? '' : Money.toRequest(product.sellingPrice),
         ),
@@ -94,6 +108,7 @@ class _MasterFormScreenState extends ConsumerState<MasterFormScreen> {
     if (_isProduct) {
       body.addAll({
         'size': _text('size'),
+        'variant': _variant?.wire,
         // The API wants a plain decimal string; empty means zero.
         'sellingPrice': _text('sellingPrice').isEmpty
             ? '0'
@@ -194,7 +209,34 @@ class _MasterFormScreenState extends ConsumerState<MasterFormScreen> {
                 textCapitalization: TextCapitalization.words,
               ),
               if (_isProduct) ...[
-                _field('size', 'Size', hint: 'Optional, e.g. 20 litre'),
+                _field('size', 'Size or capacity', hint: 'Optional, e.g. 5L'),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 16),
+                  child: DropdownButtonFormField<ProductVariant?>(
+                    initialValue: _variant,
+                    isExpanded: true,
+                    decoration: InputDecoration(
+                      labelText: 'Made from',
+                      helperText:
+                          'Needed before production. Pure and recycled cans '
+                          'are separate products.',
+                      helperMaxLines: 3,
+                      border: const OutlineInputBorder(),
+                      errorText: _fieldErrors['variant']?.first,
+                    ),
+                    items: [
+                      const DropdownMenuItem(child: Text('Not set')),
+                      for (final option in ProductVariant.values)
+                        DropdownMenuItem(
+                          value: option,
+                          child: Text(option.label),
+                        ),
+                    ],
+                    onChanged: _busy
+                        ? null
+                        : (value) => setState(() => _variant = value),
+                  ),
+                ),
                 _moneyField('sellingPrice', 'Selling price (PKR)'),
                 _moneyField(
                   'costPrice',

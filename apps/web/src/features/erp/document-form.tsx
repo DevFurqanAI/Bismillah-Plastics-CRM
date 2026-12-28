@@ -7,13 +7,12 @@ import { Back, DateField, Notes, Picker, SaveStatus, errorText, money, useSave }
 
 type DraftLine = InvoiceLineDraft & {key: string};
 function blank(): DraftLine {return {key: crypto.randomUUID(), productId: '', quantity: '1', rate: ''};}
-export function DocumentForm<T>({purchase, back, submit, done}: {
-  purchase: boolean; back: string; submit: (input: object) => Promise<T>; done: (result: T) => void;
+export function DocumentForm<T>({back, submit, done}: {
+  back: string; submit: (input: object) => Promise<T>; done: (result: T) => void;
 }) {
   const [party,setParty] = useState('');
   const [date,setDate] = useState(todayKarachi);
   const [notes,setNotes] = useState('');
-  const [reference,setReference] = useState('');
   const [lines,setLines] = useState<DraftLine[]>(()=>[blank()]);
   const [discount,setDiscount] = useState('0');
   const [charges,setCharges] = useState('0');
@@ -21,7 +20,7 @@ export function DocumentForm<T>({purchase, back, submit, done}: {
   const [account,setAccount] = useState('');
   const [priceError,setPriceError] = useState('');
   const [priceBusy,setPriceBusy] = useState(false);
-  const state = useSave(submit,done,true,purchase?'Purchase bill saved.':'Sales invoice saved.');
+  const state = useSave(submit,done,true,'Sales invoice saved.');
   let total: ReturnType<typeof invoiceAmounts> | undefined;
   try {total = invoiceAmounts(lines,paid || '0',discount || '0',charges || '0');} catch { /* show validation when submitted */ }
   function update(key:string, changes:Partial<DraftLine>) {
@@ -39,19 +38,17 @@ export function DocumentForm<T>({purchase, back, submit, done}: {
     finally {setPriceBusy(false);}
   }
   function payload(draft:boolean) {
-    if (!party) throw new Error(purchase?'Choose a supplier.':'Choose a customer.');
+    if (!party) throw new Error('Choose a customer.');
     const calculated = invoiceAmounts(lines, draft ? '0' : paid || '0',discount || '0',charges || '0');
     const payment = cents(calculated.received)>0n;
     if (payment && !account) throw new Error('Choose the payment account.');
-    const common = {requestId:crypto.randomUUID(),date,notes,draft,discount:decimal(cents(discount||'0')),charges:decimal(cents(charges||'0')),
+    return {requestId:crypto.randomUUID(),date,notes,draft,discount:decimal(cents(discount||'0')),charges:decimal(cents(charges||'0')),
       lines:lines.map(line=>({productId:line.productId,quantity:quantity(line.quantity),rate:decimal(cents(line.rate))})),
-      ...(payment?{accountId:account}:{})};
-    return purchase ? {...common, kind:'PURCHASE', supplierId:party, reference, paid:calculated.received}
-      : {...common,customerId:party,received:calculated.received};
+      ...(payment?{accountId:account}:{}),customerId:party,received:calculated.received};
   }
-  const dirty=Boolean(party||notes||reference||account||discount!=='0'||charges!=='0'||paid!=='0'||date!==todayKarachi()||
+  const dirty=Boolean(party||notes||account||discount!=='0'||charges!=='0'||paid!=='0'||date!==todayKarachi()||
     lines.length!==1||lines.some(line=>line.productId||line.rate||line.quantity!=='1'));
-  const verb = purchase?'Receive purchase':'Issue invoice';
+  const verb = 'Issue invoice';
   return <Panel><form className="sales-form" data-unsaved={dirty||undefined} onSubmit={event=>{
     event.preventDefault();
     const native = event.nativeEvent as SubmitEvent;
@@ -59,9 +56,8 @@ export function DocumentForm<T>({purchase, back, submit, done}: {
   }}>
     <fieldset disabled={state.locked||priceBusy}>
       <div className="form-grid">
-        <Picker source={purchase?'suppliers':'customers'} label={purchase?'Supplier':'Customer'} value={party} onChange={setParty}/>
+        <Picker source="customers" label="Customer" value={party} onChange={setParty}/>
         <DateField value={date} onChange={setDate}/>
-        {purchase&&<Field label="Supplier invoice reference" value={reference} maxLength={100} onChange={e=>setReference(e.target.value)}/>}
       </div>
       <div className="erp-lines">
         <h2>Line items</h2>
@@ -71,11 +67,11 @@ export function DocumentForm<T>({purchase, back, submit, done}: {
               onClick={()=>setLines(items=>items.filter(item=>item.key!==line.key))}><Trash2 size={15}/></Button></div>
           <div className="sales-grid">
             <Picker source="products" label="Product" value={line.productId} onChange={(id,product)=>update(line.key,{productId:id,
-              rate:purchase ? '' : product?.sellingPrice ?? ''})}/>
+              rate:product?.sellingPrice ?? ''})}/>
             <Field label="Quantity" inputMode="numeric" value={line.quantity} onChange={e=>update(line.key,{quantity:e.target.value})} required/>
             <Field label="Unit rate (PKR)" inputMode="decimal" value={line.rate} onChange={e=>update(line.key,{rate:e.target.value})} required/>
           </div>
-          {!purchase&&<Button variant="ghost" size="sm" disabled={!line.productId||!party} onClick={()=>void customerRate(line)}>Use customer price</Button>}
+          <Button variant="ghost" size="sm" disabled={!line.productId||!party} onClick={()=>void customerRate(line)}>Use customer price</Button>
         </div>)}
         <Button variant="secondary" disabled={lines.length>=100} onClick={()=>setLines(items=>[...items,blank()])}><Plus size={15}/> Add product</Button>
       </div>

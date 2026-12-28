@@ -137,33 +137,29 @@ class _RegisterFormScreenState extends ConsumerState<RegisterFormScreen> {
     });
 
     try {
-      final repository = ref.read(registerRepositoryProvider);
       if (_isEdit) {
-        await repository.update(_kind, widget.existing!.id, _body());
-      } else if (_kind == RegisterKind.accounts) {
+        await ref
+            .read(registerRepositoryProvider)
+            .update(_kind, widget.existing!.id, _body());
+      } else {
         final outcome = await submitPosting(
           context,
           ref,
-          path: '/erp/registers/accounts',
+          path: '/erp/registers/${_kind.path}',
           body: _body(),
-          label: 'New account ${_text('name')}',
+          label: 'New ${_kind.singular.toLowerCase()} ${_text('name')}',
         );
         if (!mounted) return;
         if (outcome is SubmissionRejected) throw outcome.failure;
         _submitted = true;
-        reportPosting(context, outcome, 'Account created.');
+        reportPosting(context, outcome, '${_kind.singular} created.');
         Navigator.pop(context, true);
         return;
-      } else {
-        await repository.create(_kind, _body());
       }
       if (!mounted) return;
       ref.invalidate(registerListProvider);
       _submitted = true;
-      showSuccess(
-        context,
-        '${_kind.singular} ${_isEdit ? 'updated' : 'created'}.',
-      );
+      showSuccess(context, '${_kind.singular} updated.');
       Navigator.pop(context, true);
     } on ApiException catch (failure) {
       if (!mounted) return;

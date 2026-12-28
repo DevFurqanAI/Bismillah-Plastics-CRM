@@ -7,6 +7,7 @@ import '../common/business_date.dart';
 import '../common/money.dart';
 import '../common/paged_controller.dart';
 import '../common/paged_query.dart';
+import '../materials/material_models.dart';
 import '../sales/sales_repository.dart';
 import 'transaction_models.dart';
 
@@ -103,10 +104,13 @@ class ChildRecord {
 
 /// Business and party details as they were when a document was posted.
 class IssuedAs {
-  const IssuedAs(this.business, this.party);
+  const IssuedAs(this.business, this.party, [this.footer = '']);
 
   final String business;
   final String party;
+
+  /// Printed at the foot of a document.
+  final String footer;
 
   static String _lines(Object? raw) {
     final json = raw is Map ? raw : const {};
@@ -116,19 +120,36 @@ class IssuedAs {
     ].join('\n');
   }
 
-  static IssuedAs? maybe(Object? raw) => raw is Map
-      ? IssuedAs(_lines(raw['business']), _lines(raw['party']))
-      : null;
+  static IssuedAs? maybe(Object? raw) {
+    if (raw is! Map) return null;
+    final business = raw['business'];
+    return IssuedAs(
+      _lines(business),
+      _lines(raw['party']),
+      business is Map ? '${business['footer'] ?? ''}' : '',
+    );
+  }
+
+  /// Today's business details, for what was not issued with its own.
+  factory IssuedAs.fromSettings(Map<String, dynamic> settings) =>
+      IssuedAs(_lines(settings), '', '${settings['invoiceFooter'] ?? ''}');
 }
 
 /// A line of an invoice or bill that goods can come back from.
 class ReturnableLine {
-  const ReturnableLine(this.id, this.name, this.left, this.rate);
+  const ReturnableLine(this.id, this.name, this.left, this.rate, [this.unit]);
 
   final String id;
   final String name;
-  final int left;
+  final Decimal left;
   final Decimal rate;
+
+  /// Set for materials, which go back by weight. Products go back whole.
+  final MaterialUnit? unit;
+
+  /// The quantity as the API takes it: exact text for a material.
+  Object send(Decimal quantity) =>
+      unit == null ? quantity.toBigInt().toInt() : '$quantity';
 }
 
 /// What a return is worth, as the server works it out.
@@ -204,7 +225,7 @@ class SettlementRepository {
   }
 
   /// Prices a return without recording anything.
-  Future<ReturnQuote> quote(String path, Map<String, int> lines) async {
+  Future<ReturnQuote> quote(String path, Map<String, Object> lines) async {
     final body = await _client.post(
       '$path/return-quote',
       body: {

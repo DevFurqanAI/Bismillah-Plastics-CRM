@@ -2,6 +2,25 @@
 
 `openapi-v1.json` is the contract. A test fails if it differs from the code, and another checks real replies against it.
 
+## 1.2.0, materials and manufacturing
+
+**Changed.** `PURCHASE` lines are `materialId`, `quantity` (decimal text) and `rate`, or for a service `categoryId`, `description` and `amount`. A `productId` there answers
+409 `LEGACY_PURCHASE`. `PRODUCTION` needs `materials` of `materialId`, `quantity` and `basis` (`ESTIMATED` or `MEASURED`).
+
+- **New operations**: `/materials`, `/materials/{id}`, `/{id}/status`, `/{id}/movements`, `/materials/opening`, `/materials/report`.
+- **New kinds**: `RECYCLING`, `MATERIAL_ADJUSTMENT`, `MATERIAL_DAMAGE`, `MATERIAL_COUNT`.
+- **New reply fields**: `supplies` on transactions; `variant` (`PURE`, `RECYCLED` or null) on products, and with `size` on stock and prices; `billedExpenses` and `lowMaterials` on the summary.
+- **New parameters**: `variant` (`PURE`, `RECYCLED`, `NONE`) on `/products`, `/finished-stock` and the product groupings of `/erp/reports/breakdown`; `materialId` on `/erp/transactions`.
+- **New refusals** (409): `VARIANT_REQUIRED`, `VARIANT_MISMATCH`, `VARIANT_FIXED`, `MIXED_DANA`, `ONE_DANA`, `ONE_COLOUR`, `DANA_REQUIRED`, `MATERIAL_CLASS`, `MATERIALS_REQUIRED`, `MATERIAL_IN_USE`.
+- **Header**: `X-BP-Features: settlement,materials`. Without `materials`, business operations answer 426 once a material exists.
+- Names on documents and reports end in "(Pure)" or "(Recycled)" unless the product's name already says so.
+
+## 1.2.0, review of 28 December
+
+- `POST /erp/registers/employees` and `/expense-categories` accept an optional `requestId`, as customers do. An API without this change answers 400 to it.
+- `GET /erp/audit` returns more actions: `PRODUCT_`, `CUSTOMER_` and `SUPPLIER_` with `CREATE`, `UPDATE`, `ACTIVATE`, `DEACTIVATE`; `CUSTOMER_PRICE_SET`; `ACCOUNT_CREATE`;
+  `SIGN_IN_WEB`, `SIGN_IN_PHONE`, `SIGN_OUT`, `SESSION_REVOKE`, `AUTHENTICATOR_ENROL`, `RECOVERY_CODES_CREATE`, `RECOVERY_CODE_USE`, `USER_RECOVERED_OFFLINE`.
+
 ## 1.2.0, maintenance update
 
 Only additions. No migration. Deploy the API before the web app and the phones.

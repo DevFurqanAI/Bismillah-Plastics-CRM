@@ -2,6 +2,7 @@ import 'package:decimal/decimal.dart';
 
 import '../common/business_date.dart';
 import '../common/money.dart';
+import '../masters/master_models.dart';
 import '../transactions/settlement.dart';
 
 class InvoiceLine {
@@ -66,6 +67,8 @@ class Receipt {
     required this.reversedOn,
     required this.customerName,
     required this.invoiceNumber,
+    this.reversalReason = '',
+    this.issuedAs,
   });
 
   final String id;
@@ -84,6 +87,8 @@ class Receipt {
   final String? reversedOn;
   final String? customerName;
   final int? invoiceNumber;
+  final String reversalReason;
+  final IssuedAs? issuedAs;
 
   bool get isReversed => reversedOn != null;
   String get reference_ => 'REC-$number';
@@ -110,6 +115,8 @@ class Receipt {
           : BusinessDate.parse(json['reversedOn'] as String?),
       customerName: invoice?['customerName'] as String?,
       invoiceNumber: invoice?['number'] as int?,
+      reversalReason: json['reversalReason'] as String? ?? '',
+      issuedAs: IssuedAs.maybe(json['issuedAs']),
     );
   }
 }
@@ -139,6 +146,7 @@ class Invoice {
     this.returns = const [],
     this.allocations = const [],
     this.issuedAs,
+    this.cancellationReason = '',
   });
 
   final String id;
@@ -173,6 +181,7 @@ class Invoice {
   final List<ChildRecord> returns;
   final List<Allocation> allocations;
   final IssuedAs? issuedAs;
+  final String cancellationReason;
 
   bool get isDraft => state == 'DRAFT';
   bool get isPosted => state == 'POSTED';
@@ -244,6 +253,7 @@ class Invoice {
       fullyReturned: json['returnStatus'] == 'FULL',
       returns: parseList(json['returns'], ChildRecord.fromJson),
       allocations: parseList(json['allocations'], Allocation.fromJson),
+      cancellationReason: json['cancellationReason'] as String? ?? '',
       issuedAs: IssuedAs.maybe(json['issuedAs']),
     );
   }
@@ -334,6 +344,8 @@ class StockLevel {
   const StockLevel({
     required this.id,
     required this.name,
+    this.size = '',
+    this.variant,
     required this.isActive,
     required this.quantity,
     required this.lowStockThreshold,
@@ -341,6 +353,8 @@ class StockLevel {
 
   final String id;
   final String name;
+  final String size;
+  final ProductVariant? variant;
   final bool isActive;
   final int quantity;
   final int? lowStockThreshold;
@@ -350,6 +364,8 @@ class StockLevel {
   factory StockLevel.fromJson(Map<String, dynamic> json) => StockLevel(
     id: json['id'] as String? ?? '',
     name: json['name'] as String? ?? '',
+    size: json['size'] as String? ?? '',
+    variant: ProductVariant.fromWire(json['variant']),
     isActive: json['isActive'] as bool? ?? true,
     // Absent until the product has had any movement.
     quantity:
@@ -415,12 +431,17 @@ class CustomerPrice {
   const CustomerPrice({
     required this.productId,
     required this.productName,
+    this.about = '',
     required this.rate,
     required this.revision,
   });
 
   final String productId;
   final String productName;
+
+  /// Its size and which dana it is made from, which tell apart two products
+  /// of one name.
+  final String about;
   final Decimal rate;
 
   /// Sent back when changing it, so two people cannot overwrite each other.
@@ -431,7 +452,44 @@ class CustomerPrice {
     productName:
         (json['product'] as Map?)?.cast<String, dynamic>()['name'] as String? ??
         '',
+    about: [
+      (json['product'] as Map?)?['size'] as String? ?? '',
+      ProductVariant.fromWire((json['product'] as Map?)?['variant'])?.label ??
+          '',
+    ].where((part) => part.isNotEmpty).join(' · '),
     rate: Money.parse(json['rate']),
     revision: wholeNumber(json['revision']),
   );
 }
+
+/// What a posting is called in ledgers and cash flow.
+String ledgerLabel(String kind) => switch (kind) {
+  'INVOICE' => 'Sales invoice',
+  'SALE_RETURN' => 'Goods returned',
+  'PURCHASE_RETURN' => 'Goods returned to supplier',
+  'CUSTOMER_REFUND' => 'Refund paid',
+  'SUPPLIER_REFUND' => 'Refund received',
+  'CUSTOMER_OPENING_CREDIT' => 'Opening credit',
+  'SUPPLIER_OPENING_ADVANCE' => 'Opening advance',
+  'ACCOUNT_OPENING_CORRECTION' => 'Opening balance correction',
+  'CUSTOMER_RECEIPT' => 'Payment received',
+  'RECEIPT_REVERSAL' => 'Payment reversed',
+  'PURCHASE' => 'Purchase bill',
+  'SUPPLIER_PAYMENT' => 'Payment made',
+  'CUSTOMER_PAYMENT' => 'Payment received',
+  'CUSTOMER_OPENING' || 'SUPPLIER_OPENING' => 'Opening balance',
+  'OPENING' => 'Opening balance',
+  'EXPENSE' => 'Expense',
+  'TRANSFER' => 'Transfer',
+  'CONTRIBUTION' => 'Owner contribution',
+  'WITHDRAWAL' => 'Owner withdrawal',
+  _ =>
+    kind
+        .split('_')
+        .map(
+          (word) => word.isEmpty
+              ? word
+              : word[0].toUpperCase() + word.substring(1).toLowerCase(),
+        )
+        .join(' '),
+};

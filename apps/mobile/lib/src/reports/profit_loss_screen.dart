@@ -3,31 +3,32 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../common/business_date.dart';
+import '../common/document.dart';
 import '../common/money.dart';
+import '../common/record_documents.dart';
+import '../common/share_file.dart';
 import '../common/theme.dart';
 import '../common/widgets/app_shell.dart';
 import '../common/widgets/async_view.dart';
+import '../common/widgets/period_chips.dart';
 import '../dashboard/dashboard_models.dart';
 import '../dashboard/dashboard_repository.dart';
 
 /// Its own date range, independent of the dashboard's.
-final profitPresetProvider =
-    NotifierProvider<ProfitPresetController, DatePreset>(
-      ProfitPresetController.new,
-    );
+final profitPresetProvider = NotifierProvider<ProfitPresetController, Period>(
+  ProfitPresetController.new,
+);
 
-class ProfitPresetController extends Notifier<DatePreset> {
+class ProfitPresetController extends Notifier<Period> {
   @override
-  DatePreset build() => DatePreset.thisMonth;
+  Period build() => const Period(DatePreset.thisMonth);
 
-  void select(DatePreset preset) => state = preset;
+  void select(Period period) => state = period;
 }
 
 final profitLossProvider = FutureProvider<DashboardSummary>((ref) {
   final preset = ref.watch(profitPresetProvider);
-  return ref
-      .watch(dashboardRepositoryProvider)
-      .summary(BusinessDate.rangeFor(preset));
+  return ref.watch(dashboardRepositoryProvider).summary(preset.range);
 });
 
 class ProfitLossScreen extends ConsumerWidget {
@@ -40,27 +41,22 @@ class ProfitLossScreen extends ConsumerWidget {
 
     return AppShell(
       title: 'Profit & loss',
+      actions: [
+        if (summary case AsyncData(:final value))
+          ShareButton(
+            files: {
+              'Share or print statement': () =>
+                  documentFile(ref, profitDocument(value, preset.range)),
+            },
+          ),
+      ],
       body: Column(
         children: [
-          SizedBox(
-            height: 52,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
-              children: [
-                for (final option in DatePreset.values)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: ChoiceChip(
-                      label: Text(option.label),
-                      selected: option == preset,
-                      onSelected: (_) => ref
-                          .read(profitPresetProvider.notifier)
-                          .select(option),
-                    ),
-                  ),
-              ],
-            ),
+          PeriodChips(
+            value: preset,
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+            onChanged: (next) =>
+                ref.read(profitPresetProvider.notifier).select(next!),
           ),
           Expanded(
             child: switch (summary) {
@@ -72,7 +68,7 @@ class ProfitLossScreen extends ConsumerWidget {
                 onRefresh: () async => ref.invalidate(profitLossProvider),
                 child: _Statement(
                   financial: value.financial,
-                  range: BusinessDate.rangeFor(preset),
+                  range: preset.range,
                 ),
               ),
               _ => const Center(child: CircularProgressIndicator()),
@@ -202,8 +198,11 @@ class _Statement extends StatelessWidget {
           'Inventory loss is damaged stock; do not enter it again as an '
           'expense.\n\n'
           'Purchases of ${Money.format(financial.purchases)} in this period are '
-          'stock, not an expense. They reach profit through cost of goods sold '
-          'as the stock is sold.',
+          'not deducted as such. Materials reach profit through the standard '
+          'cost of what is sold.'
+          '${(financial.billed ?? Decimal.zero) == Decimal.zero ? '' : ' Services and supplies on those bills, ${Money.format(financial.billed)}, are among the operating expenses.'}'
+          '\n\nThis is an estimate from standard costs entered by hand, not an '
+          'actual cost of production.',
           style: theme.textTheme.bodySmall?.copyWith(color: BrandColors.muted),
         ),
       ],

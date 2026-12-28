@@ -4,7 +4,8 @@ import { z } from 'zod';
 import { Prisma } from '../generated/prisma/client.js';
 import { paginated, paginationOffset, paginationSchema } from '../common/pagination/pagination.js';
 import { date, text } from './erp.schemas.js';
-import { literalSearch } from '../masters/master.schemas.js';
+import { literalSearch, variantFilter } from '../masters/master.schemas.js';
+import { productIds, productLabelSql } from '../common/utils/search.js';
 import { RequireAccess } from '../auth/access.decorators.js';
 import { SchemaPipe } from '../common/validation/schema.pipe.js';
 import { ApiPage, ApiRecord, ApiStandardErrors, ApiZodQuery } from '../common/http/openapi.js';
@@ -19,7 +20,9 @@ type AmountRow = {label: string; amount: string};
 const groupQuery = paginationSchema.extend({
   group: z.enum(['customer-sales','product-sales','supplier-purchases','product-production','employee-production','customer-balances','supplier-balances']),
   from: date.optional(), to: date.optional(), search: text(100).default(''), order: z.enum(['name','value']).default('value'),
-}).refine(q => !q.from || !q.to || q.from <= q.to);
+  variant: variantFilter.describe('For the product groupings only: pure, recycled or unclassified products.'),
+}).refine(q => !q.from || !q.to || q.from <= q.to)
+  .refine(q => !q.variant || q.group.startsWith('product-'), {path: ['variant'], message: 'Only product reports can be filtered by variant.'});
 
 @ApiTags('Business reporting')
 @ApiCookieAuth('session')
@@ -41,7 +44,7 @@ export class ReportsController {
     const end = q.to ?? today;
     return this.database.requireClient().$transaction(async tx => {
       const [financial] = await tx.$queryRaw<{
-        sales: string; returns: string; discounts: string; purchases: string; expenses: string;
+        sales: string; returns: string; discounts: string; purchases: string; expenses: string; billedExpenses: string;
         cogs: string | null; gross: string | null; net: string | null; inventoryLoss: string | null; inventoryLossKnown: string; uncostedLosses: number;
       }[]>`
         WITH events AS (
@@ -75,11 +78,16 @@ export class ReportsController {
           ) units GROUP BY root, product_id HAVING sum(quantity) <> 0
         ), losses AS (
           SELECT coalesce(sum(cost),0) known, count(*) FILTER (WHERE uncosted)::int uncosted FROM lost
+        ), billed AS (
+          -- Services and unstocked supplies on supplier bills. Materials are never
+          -- an expense: they reach the result through the standard cost of sales.
+          SELECT coalesce(sum((l.total-l.discount+l.charges)*t.sign),0) amount FROM entries t JOIN supply_lines l ON l.transaction_id = t.id
+          WHERE t.kind = 'PURCHASE' AND l.category_id IS NOT NULL
         ), spend AS (
           SELECT coalesce(sum(amount * CASE WHEN kind = 'PURCHASE_RETURN' THEN -sign ELSE sign END) FILTER (WHERE kind IN ('PURCHASE','PURCHASE_RETURN')),0) purchases,
-            coalesce(sum(amount*sign) FILTER (WHERE kind = 'EXPENSE'),0) expenses FROM entries
+            coalesce(sum(amount*sign) FILTER (WHERE kind = 'EXPENSE'),0) + (SELECT amount FROM billed) expenses, (SELECT amount FROM billed) billed FROM entries
         )
-        SELECT sales::text, returns::text, discounts::text, purchases::text, expenses::text, cogs::text,
+        SELECT sales::text, returns::text, discounts::text, purchases::text, expenses::text, billed::text "billedExpenses", cogs::text,
           (sales-cogs)::text gross, CASE WHEN uncosted = 0 THEN (sales-cogs-known-expenses)::text END net,
           CASE WHEN uncosted = 0 THEN known::text END "inventoryLoss", known::text "inventoryLossKnown", uncosted "uncostedLosses" FROM sales, costs, losses, spend`;
       const [positions] = await tx.$queryRaw<{
@@ -121,7 +129,7 @@ export class ReportsController {
             THEN coalesce(sum(s.quantity*p.cost_price),0)::text END valuation
         FROM products p LEFT JOIN (${levels}) s ON s.product_id=p.id WHERE p.is_active OR s.quantity>0`;
       const lowStock = await tx.$queryRaw<{id: string; name: string; quantity: number; threshold: number}[]>`
-        SELECT p.id,p.name,coalesce(s.quantity,0)::int quantity,p.low_stock_threshold threshold
+        SELECT p.id,${productLabelSql} AS name,coalesce(s.quantity,0)::int quantity,p.low_stock_threshold threshold
           FROM products p LEFT JOIN (${levels}) s ON s.product_id=p.id
           WHERE p.is_active AND coalesce(s.quantity,0) <= p.low_stock_threshold
           ORDER BY coalesce(s.quantity,0),p.name,p.id LIMIT 20`;
@@ -131,21 +139,36 @@ export class ReportsController {
           UNION ALL SELECT date, 0, CASE WHEN kind IN ('PURCHASE','PURCHASE_RETURN') THEN amount * CASE WHEN (kind = 'PURCHASE') = (reverses_id IS NULL) THEN 1 ELSE -1 END ELSE 0 END,
             CASE WHEN kind='EXPENSE' THEN amount * CASE WHEN reverses_id IS NULL THEN 1 ELSE -1 END ELSE 0 END, 0
             FROM business_transactions WHERE state='POSTED' AND kind IN ('PURCHASE','PURCHASE_RETURN','EXPENSE')
+          UNION ALL SELECT t.date, 0, 0, (l.total-l.discount+l.charges) * CASE WHEN t.reverses_id IS NULL THEN 1 ELSE -1 END, 0 FROM business_transactions t JOIN supply_lines l ON l.transaction_id=t.id
+            WHERE t.state='POSTED' AND t.kind='PURCHASE' AND l.category_id IS NOT NULL
           UNION ALL SELECT t.date, 0, 0, 0, l.quantity FROM business_transactions t JOIN business_lines l ON l.transaction_id=t.id
             WHERE t.state='POSTED' AND t.kind='PRODUCTION'
         )
         SELECT date::text, sum(sales)::text sales, sum(purchases)::text purchases, sum(expenses)::text expenses, sum(production)::text production
           FROM activity WHERE date BETWEEN ${start}::date AND ${end}::date GROUP BY date ORDER BY date`;
       const expenses = await tx.$queryRaw<AmountRow[]>`
+        WITH spent AS (
+          SELECT t.date, t.reverses_id, t.category_id, t.amount FROM business_transactions t WHERE t.kind='EXPENSE' AND t.state='POSTED'
+          UNION ALL SELECT t.date, t.reverses_id, l.category_id, l.total-l.discount+l.charges FROM business_transactions t JOIN supply_lines l ON l.transaction_id=t.id
+            WHERE t.kind='PURCHASE' AND t.state='POSTED' AND l.category_id IS NOT NULL
+        )
         SELECT c.name label, sum(t.amount * CASE WHEN t.reverses_id IS NULL THEN 1 ELSE -1 END)::text amount
-        FROM business_transactions t JOIN expense_categories c ON c.id=t.category_id WHERE t.kind='EXPENSE' AND t.state='POSTED'
-          AND t.date BETWEEN ${start}::date AND ${end}::date GROUP BY c.id,c.name ORDER BY sum(t.amount) DESC,c.name`;
+        FROM spent t JOIN expense_categories c ON c.id=t.category_id
+          WHERE t.date BETWEEN ${start}::date AND ${end}::date GROUP BY c.id,c.name ORDER BY sum(t.amount) DESC,c.name`;
+      // Materials are listed, never totalled: their units differ.
+      const materials = end >= today
+        ? Prisma.sql`SELECT id material_id, quantity FROM materials`
+        : Prisma.sql`SELECT material_id, sum(quantity) quantity FROM material_movements WHERE date <= ${end}::date GROUP BY material_id`;
+      const lowMaterials = await tx.$queryRaw<{id: string; name: string; unit: string; quantity: string; threshold: string}[]>`
+        SELECT m.id, m.name, m.unit::text, coalesce(s.quantity,0)::text quantity, m.low_stock_threshold::text threshold
+          FROM materials m LEFT JOIN (${materials}) s ON s.material_id = m.id
+          WHERE m.is_active AND coalesce(s.quantity,0) <= m.low_stock_threshold ORDER BY m.name, m.id LIMIT 20`;
       const cashFlow = await tx.$queryRaw<AmountRow[]>`
         SELECT kind label, sum(amount)::text amount FROM account_entries
           WHERE kind NOT IN ('TRANSFER','OPENING','ACCOUNT_OPENING_CORRECTION') AND date BETWEEN ${start}::date AND ${end}::date
           GROUP BY kind ORDER BY kind`;
       return single({asOf: end, costBasis: 'STANDARD_COST_AT_SALE' as const, valuationBasis: 'CURRENT_STANDARD_COST' as const,
-        financial, positions, stock, lowStock, trend, expenses, cashFlow});
+        financial, positions, stock, lowStock, lowMaterials, trend, expenses, cashFlow});
     }, {isolationLevel: 'RepeatableRead'});
   }
   @Get('breakdown') @RequireAccess({permissions: ['erp.read']})
@@ -163,7 +186,7 @@ export class ReportsController {
         : Prisma.sql`SELECT s.id,s.name,e.amount value FROM party_entries e JOIN suppliers s ON s.id=e.supplier_id WHERE e.date <= ${end}::date`
       : production
         ? q.group === 'product-production'
-          ? Prisma.sql`SELECT p.id,p.name,l.quantity value FROM business_lines l JOIN products p ON p.id=l.product_id
+          ? Prisma.sql`SELECT p.id,${productLabelSql} AS name,l.quantity value FROM business_lines l JOIN products p ON p.id=l.product_id
               JOIN business_transactions t ON t.id=l.transaction_id WHERE t.state='POSTED' AND t.kind='PRODUCTION' AND t.date BETWEEN ${start}::date AND ${end}::date`
           : Prisma.sql`SELECT e.id,e.name,l.quantity value FROM business_lines l JOIN business_transactions t ON t.id=l.transaction_id
               JOIN employees e ON e.id=t.employee_id WHERE t.state='POSTED' AND t.kind='PRODUCTION' AND t.date BETWEEN ${start}::date AND ${end}::date`
@@ -173,7 +196,7 @@ export class ReportsController {
           : q.group === 'customer-sales'
             ? Prisma.sql`SELECT c.id,c.name,e.amount value FROM party_entries e JOIN customers c ON c.id=e.customer_id
                 WHERE e.kind IN ('INVOICE','SALE_RETURN') AND e.date BETWEEN ${start}::date AND ${end}::date`
-            : Prisma.sql`SELECT p.id,p.name,l.total*l.sign value,(l.total
+            : Prisma.sql`SELECT p.id,${productLabelSql} AS name,l.total*l.sign value,(l.total
                   -round(l.off*l.upto/l.lines_total,2)+round(l.off*(l.upto-l.total)/l.lines_total,2)
                   +round(l.added*l.upto/l.lines_total,2)-round(l.added*(l.upto-l.total)/l.lines_total,2))*l.sign net
                 FROM (SELECT l.product_id,l.total,i.discount off,i.charges added,CASE WHEN i.reverses_id IS NULL THEN 1 ELSE -1 END sign,
@@ -181,7 +204,7 @@ export class ReportsController {
                     sum(l.total) OVER (PARTITION BY i.id ORDER BY l.product_id) upto
                   FROM sale_invoices i JOIN sale_lines l ON l.invoice_id=i.id
                   WHERE i.state='POSTED' AND i.date BETWEEN ${start}::date AND ${end}::date) l JOIN products p ON p.id=l.product_id
-                UNION ALL SELECT p.id,p.name,l.total*r.sign,(l.total-l.discount+l.charges)*r.sign
+                UNION ALL SELECT p.id,${productLabelSql},l.total*r.sign,(l.total-l.discount+l.charges)*r.sign
                 FROM (SELECT id,CASE WHEN reverses_id IS NULL THEN -1 ELSE 1 END sign FROM business_transactions WHERE state='POSTED' AND kind='SALE_RETURN'
                     AND date BETWEEN ${start}::date AND ${end}::date) r JOIN business_lines l ON l.transaction_id=r.id JOIN products p ON p.id=l.product_id`;
     // `net` spreads each invoice's discount and charges over its lines in
@@ -190,13 +213,18 @@ export class ReportsController {
     // product makes a reversal undo the very same shares. Returns
     // carry shares worked out the same way (see return-math.ts).
     const net = q.group === 'product-sales' ? Prisma.sql`sum(net)` : Prisma.sql`NULL::numeric`;
-    const filtered = Prisma.sql`SELECT id,name,sum(value) value,${net} net FROM (${source}) entries
-      WHERE name ILIKE ${'%' + literalSearch(q.search) + '%'} GROUP BY id,name`;
+    const products = q.group.startsWith('product-');
+    const filtered = (found: string[]) => Prisma.sql`SELECT id,name,sum(value) value,${net} net FROM (${source}) entries
+      WHERE ${products ? Prisma.sql`id=ANY(${found}::uuid[])` : Prisma.sql`name ILIKE ${'%' + literalSearch(q.search) + '%'}`}
+        ${q.variant ? Prisma.sql`AND id IN (SELECT id FROM products WHERE variant::text IS NOT DISTINCT FROM ${q.variant === 'NONE' ? null : q.variant})` : Prisma.empty}
+      GROUP BY id,name`;
     const order = q.order === 'name' ? Prisma.sql`name,id` : Prisma.sql`value DESC,name,id`;
     return this.database.requireClient().$transaction(async tx => {
-      const rows = await tx.$queryRaw`SELECT id,name,value::text AS amount,net::text AS net FROM (${filtered}) totals ORDER BY ${order}
+      // Products are found as they are in the product list: by capacity too.
+      const list = filtered(products ? await productIds(tx, q.search) : []);
+      const rows = await tx.$queryRaw`SELECT id,name,value::text AS amount,net::text AS net FROM (${list}) totals ORDER BY ${order}
         LIMIT ${q.pageSize} OFFSET ${paginationOffset(q).skip}`;
-      const [meta] = await tx.$queryRaw<{n:number}[]>`SELECT count(*)::int n FROM (${filtered}) totals`;
+      const [meta] = await tx.$queryRaw<{n:number}[]>`SELECT count(*)::int n FROM (${list}) totals`;
       return paginated(rows as unknown[], q, meta.n);
     }, {isolationLevel: 'RepeatableRead'});
   }

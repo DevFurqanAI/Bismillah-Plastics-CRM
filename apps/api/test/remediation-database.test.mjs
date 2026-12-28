@@ -76,7 +76,7 @@ test('FIN-02: open invoice and bill counts follow the effective document state a
   await act.cancel(cancelled.id);
   assert.deepEqual(await count(), [0, 0], 'drafts are not open');
   const sale = await act.invoice(customer.id, line, { date: daysAgo(5) });
-  const bill = await act.transaction('PURCHASE', { supplierId: supplier.id, date: daysAgo(5), lines: [{ productId: (await act.product()).id, quantity: 1, rate: '40' }] });
+  const bill = await act.transaction('PURCHASE', { supplierId: supplier.id, date: daysAgo(5), lines: [{ materialId: (await act.material()).id, quantity: '1', rate: '40' }] });
   assert.deepEqual(await count(), [1, 1]);
   const partial = await act.receipt(sale.id, '40', cash.id, { date: daysAgo(4) });
   assert.deepEqual(await count(), [1, 1], 'a part-paid invoice is still open');
@@ -116,7 +116,7 @@ test('API-01: customer prices can be listed after being set', () => withLive(asy
   const list = await call('/sales/prices/' + customer.id + '?pageSize=1');
   assert.equal(list.meta.total, 2);
   assert.equal(list.data.length, 1);
-  assert.deepEqual(Object.keys(list.data[0].product).sort(), ['id', 'isActive', 'name']);
+  assert.deepEqual(Object.keys(list.data[0].product).sort(), ['id', 'isActive', 'name', 'size', 'variant']);
   await call('/sales/prices', { method: 'PUT', status: 409, body: { customerId: customer.id, productId: products[0].id, rate: '13', expectedRevision: 0 } });
   await call('/sales/prices', { method: 'PUT', body: { customerId: customer.id, productId: products[0].id, rate: '13', expectedRevision: 1 } });
   assert.equal(Number((await call(`/sales/prices/${customer.id}/${products[0].id}`)).data.rate), 13);

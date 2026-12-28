@@ -122,10 +122,17 @@ class SubmissionRejected extends SubmissionOutcome {
 
 /// Nobody knows yet. It stays in the journal until it is settled.
 class SubmissionUnresolved extends SubmissionOutcome {
-  const SubmissionUnresolved(this.pending, this.failure);
+  const SubmissionUnresolved(
+    this.pending,
+    this.failure, {
+    required this.keptOnDevice,
+  });
 
   final PendingSubmission pending;
   final ApiException failure;
+
+  /// Whether it would still be there after the app is closed.
+  final bool keptOnDevice;
 }
 
 /// Unfinished postings of the signed-in account, oldest first.
@@ -135,12 +142,21 @@ final submissionsProvider =
     );
 
 /// The only route by which this app sends a posting that moves money or stock,
-/// or creates a customer, supplier or product.
+/// or creates a customer, supplier, product, account, employee or category.
 class SubmissionController extends Notifier<List<PendingSubmission>> {
   /// Everything in storage, including other accounts' entries on this phone.
   List<PendingSubmission> _all = const [];
   Future<void>? _loading;
   Future<void> _writes = Future.value();
+
+  /// Storage could not be read, so it may hold entries nobody can see. Writing
+  /// would erase them.
+  bool _unread = false;
+  bool _kept = true;
+
+  /// False when this phone refused to store what is unsettled, which is then
+  /// gone once the app closes. The user has to be told, not promised otherwise.
+  bool get keptOnDevice => _kept;
   final _inFlight = <String>{};
 
   /// Keys with an attempt whose result was never learned.
@@ -170,8 +186,11 @@ class SubmissionController extends Notifier<List<PendingSubmission>> {
       ];
       // Anything found at launch was interrupted, so its result is unknown.
       _uncertain.addAll([for (final item in stored) item.requestId]);
+      _unread = false;
     } on Object {
-      // Unreadable storage must not stop the app from working.
+      // Unreadable storage must not stop the app from working. It is tried
+      // again before the next write.
+      _unread = true;
     }
   }
 
@@ -185,16 +204,21 @@ class SubmissionController extends Notifier<List<PendingSubmission>> {
 
   void _publish() => state = _visible();
 
-  Future<void> _save() {
+  Future<void> _save() => _writes = _writes.then((_) async {
+    if (_unread) await _load();
     final snapshot = List.of(_all);
-    return _writes = _writes.then((_) async {
-      try {
-        await ref.read(submissionStoreProvider).write(snapshot);
-      } on Object {
-        // Still held in memory, which covers everything but a restart.
-      }
-    });
-  }
+    if (_unread) {
+      _kept = snapshot.isEmpty;
+      return;
+    }
+    try {
+      await ref.read(submissionStoreProvider).write(snapshot);
+      _kept = true;
+    } on Object {
+      // Still held in memory, which covers everything but a restart.
+      _kept = snapshot.isEmpty;
+    }
+  });
 
   /// Sends a new posting. [body] must not carry a `requestId`; this adds it.
   Future<SubmissionOutcome> send({
@@ -232,6 +256,7 @@ class SubmissionController extends Notifier<List<PendingSubmission>> {
           code: 'IN_PROGRESS',
           message: 'This is already being sent.',
         ),
+        keptOnDevice: _kept,
       );
     }
     _publish();
@@ -267,14 +292,14 @@ class SubmissionController extends Notifier<List<PendingSubmission>> {
               return SubmissionSaved({'id': recorded});
             }
           } on ApiException catch (unsure) {
-            return SubmissionUnresolved(pending, unsure);
+            return SubmissionUnresolved(pending, unsure, keptOnDevice: _kept);
           }
         }
         await _settle(key);
         return SubmissionRejected(failure);
       }
       _uncertain.add(key);
-      return SubmissionUnresolved(pending, failure);
+      return SubmissionUnresolved(pending, failure, keptOnDevice: _kept);
     } finally {
       _inFlight.remove(key);
       if (ref.mounted) _publish();

@@ -6,7 +6,7 @@ import { SchemaPipe } from '../common/validation/schema.pipe.js';
 import { paginationSchema, type Pagination } from '../common/pagination/pagination.js';
 import { ApiCreatedRecord, ApiPage, ApiRecord, ApiStandardErrors, ApiZodBody, ApiZodQuery } from '../common/http/openapi.js';
 import * as contract from '../common/http/contract.js';
-import { id, accountSchema, accountUpdate, employeeSchema, employeeUpdate, categorySchema, categoryUpdate, masterQuery, type MasterQuery } from './erp.schemas.js';
+import { id, accountSchema, accountUpdate, employeeCreate, employeeUpdate, categoryCreate, categoryUpdate, masterQuery, type MasterQuery } from './erp.schemas.js';
 import { RegistersService, newUserSchema, resetPasswordSchema, settingsSchema, userStatusSchema, type Register } from './registers.service.js';
 
 const registers = z.enum(['accounts','employees','expense-categories']);
@@ -48,9 +48,9 @@ export class RegistersController {
   }
   @Post('registers/employees') @RequireAccess({permissions: ['erp.write']})
   @ApiOperation({summary: 'Create an employee record'})
-  @ApiZodBody(employeeSchema, 'Business records only; employees are not login accounts.')
+  @ApiZodBody(employeeCreate, 'Business records only; employees are not login accounts. Send a `requestId` (UUID) and repeat it after an uncertain result: the first record is returned instead of a second being created.')
   @ApiCreatedRecord('The created employee.', contract.employee)
-  createEmployee(@Body(new SchemaPipe(employeeSchema)) input: z.output<typeof employeeSchema>, @CurrentIdentity() user: Identity) {
+  createEmployee(@Body(new SchemaPipe(employeeCreate)) input: z.output<typeof employeeCreate>, @CurrentIdentity() user: Identity) {
     return this.service.createEmployee(input, user.data.id);
   }
   @Patch('registers/employees/:id') @RequireAccess({permissions: ['erp.write']})
@@ -62,9 +62,9 @@ export class RegistersController {
   }
   @Post('registers/expense-categories') @RequireAccess({permissions: ['erp.write']})
   @ApiOperation({summary: 'Create an expense category'})
-  @ApiZodBody(categorySchema)
+  @ApiZodBody(categoryCreate, 'Send a `requestId` (UUID) and repeat it after an uncertain result: the first record is returned instead of a second being created.')
   @ApiCreatedRecord('The created expense category.', contract.category)
-  createCategory(@Body(new SchemaPipe(categorySchema)) input: z.output<typeof categorySchema>, @CurrentIdentity() user: Identity) {
+  createCategory(@Body(new SchemaPipe(categoryCreate)) input: z.output<typeof categoryCreate>, @CurrentIdentity() user: Identity) {
     return this.service.createCategory(input, user.data.id);
   }
   @Patch('registers/expense-categories/:id') @RequireAccess({permissions: ['erp.write']})

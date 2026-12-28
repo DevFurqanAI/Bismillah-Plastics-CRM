@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../api/api_exception.dart';
 import '../paged_query.dart';
 import 'async_view.dart';
+import 'list_filters.dart';
 
 /// Infinite-scrolling list over a [PagedState], with pull-to-refresh and a
 /// footer that loads the next page as it scrolls into view.
@@ -172,6 +173,7 @@ class ListFilterBar extends StatefulWidget {
     required this.onChanged,
     this.searchHint = 'Search…',
     this.showStatusFilter = true,
+    this.filters,
     this.total,
   });
 
@@ -179,6 +181,9 @@ class ListFilterBar extends StatefulWidget {
   final ValueChanged<ListQuery> onChanged;
   final String searchHint;
   final bool showStatusFilter;
+
+  /// What else the list can be narrowed or ordered by.
+  final ListFilters? filters;
   final int? total;
 
   @override
@@ -197,6 +202,53 @@ class _ListFilterBarState extends State<ListFilterBar> {
     final search = _search.text.trim();
     if (search == widget.query.search) return;
     widget.onChanged(widget.query.copyWith(search: search));
+  }
+
+  Future<void> _filter() async {
+    final next = await askFilters(context, widget.filters!, widget.query);
+    if (next != null && mounted) widget.onChanged(next);
+  }
+
+  Widget _filterRow(ThemeData theme) {
+    final query = widget.query;
+    final count = query.filterCount;
+    return Wrap(
+      spacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        OutlinedButton.icon(
+          onPressed: _filter,
+          icon: const Icon(Icons.tune, size: 18),
+          label: Text(count == 0 ? 'Filter and sort' : 'Filters ($count)'),
+        ),
+        if (query.period case final period?)
+          InputChip(
+            label: Text(period.label),
+            deleteButtonTooltipMessage: 'Show all dates',
+            onDeleted: () =>
+                widget.onChanged(query.copyWith(period: () => null)),
+          ),
+        for (final MapEntry(:key, :value) in query.filters.entries)
+          InputChip(
+            label: Text(switch (key) {
+              'minAmount' => 'From PKR ${value.label}',
+              'maxAmount' => 'Up to PKR ${value.label}',
+              _ => value.label,
+            }, overflow: TextOverflow.ellipsis),
+            deleteButtonTooltipMessage: 'Remove filter',
+            onDeleted: () => widget.onChanged(
+              query.copyWith(filters: {...query.filters}..remove(key)),
+            ),
+          ),
+        if (!widget.showStatusFilter && widget.total != null)
+          Text(
+            '${widget.total} ${widget.total == 1 ? 'record' : 'records'}',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+      ],
+    );
   }
 
   @override
@@ -242,6 +294,10 @@ class _ListFilterBarState extends State<ListFilterBar> {
             },
             onSubmitted: (_) => _apply(),
           ),
+          if (widget.filters != null) ...[
+            const SizedBox(height: 4),
+            _filterRow(theme),
+          ],
           if (widget.showStatusFilter) ...[
             const SizedBox(height: 8),
             Row(

@@ -17,8 +17,8 @@ import { installTestKey } from './mfa-helper.mjs';
 export const today = businessDateAt(new Date());
 export const daysAgo = n => new Date(Date.parse(today + 'T00:00:00Z') - n * 86400000).toISOString().slice(0, 10);
 export const password = 'live-harness only passphrase';
-export const browser = { Origin: 'http://127.0.0.1:5173', 'X-BP-Request': '1', 'X-BP-Features': 'settlement' };
-export const native = { 'X-BP-Client': 'native', 'X-BP-Features': 'settlement' };
+export const browser = { Origin: 'http://127.0.0.1:5173', 'X-BP-Request': '1', 'X-BP-Features': 'settlement,materials' };
+export const native = { 'X-BP-Client': 'native', 'X-BP-Features': 'settlement,materials' };
 /// What phone apps released before 1.2 send.
 export const releasedApp = { 'X-BP-Client': 'native' };
 
@@ -121,6 +121,8 @@ export function actions(call) {
     account: (kind = 'CASH', openingBalance = '0', openingDate = daysAgo(60)) =>
       post('/erp/registers/accounts', { ...key(), name: kind + ' ' + randomUUID().slice(0, 6), kind, openingBalance, openingDate }),
     product: (input = {}) => post('/products', { name: 'Product ' + randomUUID().slice(0, 6), ...input }),
+    material: (classification = 'PURE_DANA', input = {}) => post('/materials', { ...key(), name: classification + ' ' + randomUUID().slice(0, 6), classification, unit: 'KG', ...input }),
+    materialOpening: (materialId, quantity, date = daysAgo(30), status) => post('/materials/opening', { ...key(), materialId, quantity, date }, status),
     customer: () => post('/customers', { name: 'Customer ' + randomUUID().slice(0, 6) }),
     supplier: () => post('/suppliers', { name: 'Supplier ' + randomUUID().slice(0, 6) }),
     category: () => post('/erp/registers/expense-categories', { name: 'Category ' + randomUUID().slice(0, 6) }),

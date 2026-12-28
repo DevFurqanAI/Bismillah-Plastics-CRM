@@ -1,5 +1,7 @@
 import { Prisma } from '../generated/prisma/client.js';
 import { formatMoney, parseMoney } from '../common/utils/money.js';
+import { formatQuantity } from '../common/utils/quantity.js';
+import { quantityOf } from './materials.js';
 import { conflict, documentStatus, found, type Tx } from './posting.js';
 
 /// How money received, paid or credited is matched to the documents it settles.
@@ -36,8 +38,9 @@ const standing = (row: {reversesId: string | null; reversal: unknown}) => !row.r
 /// The originals only, each marked with whether it still stands.
 export const viewChildren = (rows: Child[]) => rows.filter(row => !row.reversesId)
   .map(({id, number, amount, date, reversal}) => ({id, number, amount, date, reversed: reversal !== null}));
-export const standingReturns = {where: {transaction: {reversesId: null, reversal: null}}, select: {quantity: true, discount: true, charges: true}};
+export const standingReturns = {where: {transaction: {reversesId: null, reversal: null}}, select: {quantity: true, total: true, discount: true, charges: true}};
 export const returnedOf = (line: {returnLines: {quantity: number}[]}) => line.returnLines.reduce((sum, row) => sum + Math.abs(row.quantity), 0);
+const returnedMaterial = (line: {returnLines: {quantity: Prisma.Decimal}[]}) => line.returnLines.reduce((sum, row) => sum - quantityOf(row.quantity), 0n);
 export function returnStatus(lines: {quantity: number; returned: number}[]) {
   return lines.every(line => line.returned === 0) ? 'NONE' as const : lines.every(line => line.returned >= line.quantity) ? 'FULL' as const : 'PARTIAL' as const;
 }
@@ -45,6 +48,7 @@ export function returnStatus(lines: {quantity: number; returned: number}[]) {
 export const transactionDetail = {
   lines: {orderBy: {productName: 'asc' as const}, include: {returnLines: standingReturns,
     costCorrections: {orderBy: {number: 'asc' as const}, select: {id: true, previousCost: true, correctedCost: true, reason: true, date: true, actorId: true, createdAt: true}}}},
+  supplies: {orderBy: {position: 'asc' as const}, include: {category: {select: {name: true}}, returnLines: standingReturns}},
   category: {select: {name: true}}, employee: {select: {name: true}},
   incoming: {select: {name: true}}, outgoing: {select: {name: true}},
   payments: {where: {state: 'POSTED' as const}, select: {id: true, number: true, amount: true, reversesId: true, date: true}},
@@ -64,12 +68,15 @@ export const availableOf = (row: TransactionRow) => row.state === 'POSTED' && st
 export function viewTransaction({derived, ...row}: TransactionRow) {
   const live = row.state === 'POSTED' && standing(row);
   const lines = row.lines.map(({returnLines, ...line}) => ({...line, returned: returnedOf({returnLines})}));
+  const supplies = row.supplies.map(({returnLines, ...line}) => ({...line, returned: formatQuantity(returnedMaterial({returnLines}))}));
+  // Services cannot be sent back. Goods of either sort are compared like with like.
+  const goods = [...lines, ...row.supplies.filter(line => line.materialId).map(line => ({quantity: Number(quantityOf(line.quantity)), returned: Number(returnedMaterial(line))}))];
   const refunds = viewChildren(derived.filter(child => child.kind.endsWith('_REFUND')));
   const returns = viewChildren(derived.filter(child => child.kind === 'PURCHASE_RETURN'));
-  const common = {...row, lines, refunds, returns, allocations: row.allocations.map(viewAllocation), settlements: row.settlements.map(viewAllocation),
+  const common = {...row, lines, supplies, refunds, returns, allocations: row.allocations.map(viewAllocation), settlements: row.settlements.map(viewAllocation),
     available: isCredit(row) ? formatMoney(availableOf({...row, derived})) : null,
-    returnStatus: row.kind === 'PURCHASE' && live ? returnStatus(lines) : null,
-    acceptsReturn: row.kind === 'PURCHASE' && live && lines.some(line => line.returned < line.quantity)};
+    returnStatus: row.kind === 'PURCHASE' && live ? returnStatus(goods) : null,
+    acceptsReturn: row.kind === 'PURCHASE' && live && goods.some(line => line.returned < line.quantity)};
   if (row.kind !== 'PURCHASE') {
     const {effectiveStatus, reversible} = documentStatus(row, 1n, 0n);
     const settled = activeTotal(row.settlements);

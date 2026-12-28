@@ -23,11 +23,12 @@ test('financial fixture: statements match independently calculated results', () 
   const call = live.as(await live.signIn(await live.user(), 'native')), act = actions(call);
   const cash = await act.account('CASH', '100000'), bank = await act.account('BANK', '0');
   const customer = await act.customer(), supplier = await act.supplier(), category = await act.category();
-  const a = await act.product({ costPrice: '60' }), b = await act.product({ costPrice: '25' });
+  const a = await act.product({ costPrice: '60' }), b = await act.product({ variant: 'PURE', costPrice: '25' });
   await act.opening(a.id, 100); await act.opening(b.id, 50);
-  const bill = await act.transaction('PURCHASE', { supplierId: supplier.id, lines: [{ productId: a.id, quantity: 40, rate: '60' }], discount: '100', charges: '50' });
+  const dana = await act.material();
+  const bill = await act.transaction('PURCHASE', { supplierId: supplier.id, lines: [{ materialId: dana.id, quantity: '40', rate: '60' }], discount: '100', charges: '50' });
   await act.transaction('SUPPLIER_PAYMENT', { supplierId: supplier.id, billId: bill.id, amount: '1000', accountId: cash.id });
-  await act.transaction('PRODUCTION', { productId: b.id, quantity: 30 });
+  await act.transaction('PRODUCTION', { productId: b.id, quantity: 30, materials: [{ materialId: dana.id, quantity: '12.75' }] });
   await act.transaction('DAMAGE', { productId: a.id, quantity: 5, notes: 'Cracked' });
   const sale = await act.invoice(customer.id, [{ productId: a.id, quantity: 20, rate: '100' }, { productId: b.id, quantity: 10, rate: '45' }], { discount: '60', charges: '10' });
   await act.receipt(sale.id, '900', cash.id);
@@ -49,10 +50,11 @@ test('financial fixture: statements match independently calculated results', () 
   assert.deepEqual([positions.receivable, positions.payable, positions.invoiceOutstanding, positions.billOutstanding].map(n), [1200, 1350, 1500, 1350],
     'the general payment lowers the balance but settles no invoice');
   assert.deepEqual([positions.invoiceCount, positions.billCount], [1, 1]);
-  assert.deepEqual([n(stock.quantity), n(stock.valuation)], [115 + 70, 115 * 60 + 70 * 25]);
+  assert.deepEqual([n(stock.quantity), n(stock.valuation)], [75 + 70, 75 * 60 + 70 * 25], 'materials are not finished stock and are not valued');
   assert.equal(cashFlow.reduce((sum, row) => sum + n(row.amount), 0), 900 + 300 - 1000 - 400 + 2000 - 700);
   const level = async id => (await live.db.finishedStock.findUnique({ where: { productId: id } })).quantity;
-  assert.deepEqual([await level(a.id), await level(b.id)], [115, 70]);
+  assert.deepEqual([await level(a.id), await level(b.id)], [75, 70]);
+  assert.equal(n((await call('/materials/' + dana.id)).data.quantity), 27.25);
   // Ledgers, registers and account detail agree with the dashboard.
   for (const [scope, id, expected] of [['customers', customer.id, 1200], ['suppliers', supplier.id, 1350], ['accounts', cash.id, 94100], ['accounts', bank.id, 7000]]) {
     const ledger = await call(`/erp/ledgers/${scope}/${id}?pageSize=100`);
@@ -104,11 +106,14 @@ test('MOB-01: every posting survives a lost reply, a concurrent retry and a chan
   const stranger = live.as(await live.signIn(await live.user(), 'native'));
   const cash = await act.account('CASH', '100000'), bank = await act.account('BANK', '100000');
   const customer = await act.customer(), supplier = await act.supplier(), category = await act.category();
-  const product = await act.product(), fresh = await act.product();
+  const product = await act.product({ variant: 'PURE' }), fresh = await act.product();
   await act.opening(product.id, 1000);
   const line = [{ productId: product.id, quantity: 1, rate: '100' }], base = { date: today };
   const draft = () => act.invoice(customer.id, line, { draft: true }), sale = () => act.invoice(customer.id, line);
-  const bill = extra => act.transaction('PURCHASE', { supplierId: supplier.id, lines: line, ...extra });
+  const dana = await act.material(), scrap = await act.material('SCRAP'), own = await act.material('RECYCLED_DANA_INTERNAL'), unopened = await act.material('COLOUR');
+  await act.materialOpening(scrap.id, '100');
+  const goods = [{ materialId: dana.id, quantity: '10', rate: '10' }];
+  const bill = extra => act.transaction('PURCHASE', { supplierId: supplier.id, lines: goods, ...extra });
   const paid = await sale(), receipt = await act.receipt(paid.id, '10', cash.id), openBill = await bill();
   const erp = (kind, body) => ['/erp/transactions', { ...base, kind, ...body }];
   const undo = { ...base, notes: 'Undo' };
@@ -120,7 +125,7 @@ test('MOB-01: every posting survives a lost reply, a concurrent retry and a chan
     [`/sales/invoices/${(await sale()).id}/cancel`, undo],
     ['/sales/receipts', { ...base, invoiceId: paid.id, amount: '5', accountId: cash.id }],
     [`/sales/receipts/${receipt.id}/reverse`, undo],
-    erp('PURCHASE', { supplierId: supplier.id, lines: line, paid: '30', accountId: cash.id }),
+    erp('PURCHASE', { supplierId: supplier.id, lines: goods, paid: '30', accountId: cash.id }),
     [`/erp/transactions/${(await bill({ draft: true })).id}/receive`, { paid: '20', accountId: cash.id }],
     erp('SUPPLIER_PAYMENT', { supplierId: supplier.id, billId: openBill.id, amount: '7', accountId: cash.id }),
     erp('CUSTOMER_PAYMENT', { customerId: customer.id, amount: '8', accountId: cash.id }),
@@ -129,13 +134,17 @@ test('MOB-01: every posting survives a lost reply, a concurrent retry and a chan
     erp('EXPENSE', { categoryId: category.id, amount: '11', accountId: cash.id, notes: 'Lost' }),
     erp('TRANSFER', { amount: '12', accountId: cash.id, destinationId: bank.id }),
     erp('CONTRIBUTION', { amount: '13', accountId: cash.id }), erp('WITHDRAWAL', { amount: '14', accountId: cash.id }),
-    erp('PRODUCTION', { productId: product.id, quantity: 2 }), erp('ADJUSTMENT', { productId: product.id, quantity: -1, notes: 'Count' }),
+    ['/materials', { name: 'Lost', classification: 'SCRAP', unit: 'KG', notes: 'x' }], ['/materials/opening', { ...base, materialId: unopened.id, quantity: '3', notes: 'x' }],
+    erp('RECYCLING', { scrapId: scrap.id, scrapQuantity: '3', danaId: own.id, danaQuantity: '2.5', notes: 'x' }), erp('MATERIAL_ADJUSTMENT', { materialId: scrap.id, quantity: '-1.5', notes: 'x' }),
+    erp('MATERIAL_DAMAGE', { materialId: scrap.id, quantity: '1', notes: 'x' }), erp('MATERIAL_COUNT', { materialId: scrap.id, countedQuantity: '50', notes: 'x' }),
+    erp('PRODUCTION', { productId: product.id, quantity: 2, materials: [{ materialId: dana.id, quantity: '1' }] }), erp('ADJUSTMENT', { productId: product.id, quantity: -1, notes: 'Count' }),
     erp('DAMAGE', { productId: product.id, quantity: 1, notes: 'Broken' }),
     [`/erp/transactions/${(await bill()).id}/reverse`, undo],
   ];
   const picture = async () => JSON.stringify(await live.db.$queryRaw`SELECT
     (SELECT count(*)::int FROM erp_requests) r, (SELECT count(*)::int FROM sale_invoices) i, (SELECT count(*)::int FROM sale_receipts) p,
     (SELECT count(*)::int FROM business_transactions) t, (SELECT count(*)::int FROM stock_movements) m, (SELECT count(*)::int FROM payment_accounts) a,
+    (SELECT count(*)::int FROM materials) mt, (SELECT count(*)::int FROM material_movements) mm, (SELECT sum(quantity)::text FROM materials) mq,
     (SELECT sum(quantity)::text FROM finished_stock) q, (SELECT sum(amount)::text FROM account_entries) c, (SELECT sum(amount)::text FROM party_entries) l`);
   for (const [path, body] of cases) {
     const requestId = randomUUID(), full = { requestId, ...body };
@@ -192,9 +201,10 @@ test('API-03 and API-04: search, status filters and one authoritative state on l
   assert.deepEqual(ids(await find('/sales/receipts', { search: 'REC-' + receipts[0].number, invoiceId: receipts[0].invoiceId })), [receipts[0].id]);
   assert.deepEqual(await find('/sales/receipts', { status: 'REVERSED' }), []);
 
-  const bill = await act.transaction('PURCHASE', { supplierId: supplier.id, lines: line });
-  const settled = await act.transaction('PURCHASE', { supplierId: supplier.id, lines: line, paid: '100', accountId: cash.id });
-  const undone = await act.transaction('PURCHASE', { supplierId: supplier.id, lines: line });
+  const goods = [{ materialId: (await act.material()).id, quantity: '1', rate: '100' }];
+  const bill = await act.transaction('PURCHASE', { supplierId: supplier.id, lines: goods });
+  const settled = await act.transaction('PURCHASE', { supplierId: supplier.id, lines: goods, paid: '100', accountId: cash.id });
+  const undone = await act.transaction('PURCHASE', { supplierId: supplier.id, lines: goods });
   const reversal = await act.reverse(undone.id);
   const bills = async status => ids(await find('/erp/transactions', { kind: 'PURCHASE', status }));
   assert.deepEqual([await bills('OPEN'), await bills('PAID'), await bills('REVERSED'), await bills('REVERSAL')], [[bill.id], [settled.id], [undone.id], [reversal.id]]);

@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.2.0-dev.1 — materials and manufacturing
+
+Rules, open decisions and the choice about existing data: `docs/manufacturing.md`.
+
+- Materials (dana, scrap, colour and others) have their own stock, units, history, counts, corrections and report, apart from finished products.
+- Purchase bills hold materials and services. They no longer raise finished stock. Old bills stay readable, returnable and reversible.
+- Recycling turns scrap into the factory's own recycled dana in one entry.
+- Pure and recycled cans are separate products. Production records the dana and colour used, and refuses pure and recycled dana together or for the wrong product.
+- Products are found by capacity however it is written (`5L`, `5 l`), on both clients.
+- Three migrations, `20261228000000` to `20261228020000`. They change no existing row. Older phone apps and open tabs are asked to update once the first material exists.
+- Sales are still in single cans; bundles wait for a decision.
+
+## 1.2.0-dev.1 — review of 28 December
+
+Findings, open decisions and results: `docs/review-2026-12-28.md`.
+
+- Phone: filters, sorting and dates on lists; periods of any length; PDF and CSV through the share sheet; a financial summary; owner contributions and withdrawals under Accounts.
+- Creating an employee or expense category again after a lost answer makes one record.
+- Both clients say so when a device cannot store an unconfirmed entry, instead of promising to keep it.
+- The activity history now covers master records, customer prices, new accounts and sign-ins.
+- `npm run auth:recover-admin` lets a sole Super Admin back in, from the server only.
+- Both clients: "Yesterday". Phone: an unpaid bill reads "Unpaid", as on the web.
+- No migration. Deploy the API first.
+
 ## 1.2.0-dev.1 — maintenance
 
 - Phone: leaving a customer, supplier, product, account, employee or category form, or the settings, with unsaved changes asks first.

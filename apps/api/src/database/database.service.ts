@@ -5,7 +5,7 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../generated/prisma/client.js';
 
 /// The newest migration in prisma/migrations; a test keeps the two in step.
-export const REQUIRED_MIGRATION = '20261227100000_cost_corrections';
+export const REQUIRED_MIGRATION = '20261228020000_product_variants';
 export type DatabaseStatus = 'not-configured' | 'ready' | 'unavailable';
 
 /// Per-statement and connection budgets.

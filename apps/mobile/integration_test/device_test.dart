@@ -209,6 +209,27 @@ void main() {
     await see(find.textContaining('4,500.00'));
     await step('expense posted');
 
+    // Cans from pure dana: recycled dana is not even offered.
+    await open('Production');
+    await tap(find.byType(FloatingActionButton));
+    await pick('Product *', 'Water can 19L (Pure)');
+    await see(find.textContaining('Pure dana *'));
+    expect(find.textContaining('Recycled dana,'), findsNothing);
+    await type(field('Number of cans *'), '10');
+    await pick('Pure dana *', 'HDPE granules');
+    await type(field('Estimated quantity (kg)').first, '11.125');
+    // Below the fold, more so while the keyboard is up.
+    await tester.scrollUntilVisible(
+      find.text('Post production'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tap(find.text('Post production'));
+    await see(find.text('Production saved.'));
+    await open('Materials');
+    await see(find.text('288.875 kg'), 'the granules left');
+    await step('cans made and their dana taken out of stock');
+
     // Android's own Back button, on a form that was just typed into.
     await open('Customers');
     await tap(find.byType(FloatingActionButton));
@@ -266,6 +287,31 @@ void main() {
     await tap(find.textContaining('Chenab Stores'));
     await see(find.textContaining('26,640'), 'the closing balance');
     await step('statement shows the closing balance');
+
+    Future<void> shared(String what) async {
+      expect(await control('share'), 'shown', reason: what);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.textContaining('could not be shared'), findsNothing);
+      await step('$what opens the share sheet');
+    }
+
+    await tap(find.byTooltip('Share'));
+    await tap(find.text('Statement as PDF'));
+    await shared('a statement as PDF');
+    await tap(find.byTooltip('Share'));
+    await tap(find.text('Statement as CSV'));
+    await shared('a statement as CSV');
+    await open('Invoices');
+    await tap(find.textContaining('Chenab Stores'));
+    await tap(find.byTooltip('Share or print invoice'));
+    await shared('an invoice');
+
+    await open('Invoices');
+    await tap(find.text('Filter and sort'));
+    await tap(find.text('Yesterday'));
+    await tap(find.text('Apply'));
+    await see(find.text('Filters (1)'));
+    await step('a list is filtered by date');
 
     while (find.byTooltip('Open navigation menu').evaluate().isEmpty) {
       await tap(find.byTooltip('Back'));

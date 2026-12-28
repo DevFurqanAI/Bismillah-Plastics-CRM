@@ -21,6 +21,15 @@ class ApiPage<T> {
 
   bool get hasMore => page < totalPages;
 
+  /// Leaves rows out of this page without changing how many pages there are.
+  ApiPage<T> where(bool Function(T) keep) => ApiPage<T>(
+    data: data.where(keep).toList(),
+    page: page,
+    pageSize: pageSize,
+    total: total,
+    totalPages: totalPages,
+  );
+
   ApiPage<R> map<R>(R Function(T) convert) => ApiPage<R>(
     data: data.map(convert).toList(),
     page: page,

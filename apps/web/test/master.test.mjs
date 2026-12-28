@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { draftFrom,draftPayload,validateDraft,queryString,formatPkr } from '../src/features/masters/master-model.ts';
+import { productLabel,draftFrom,draftPayload,validateDraft,queryString,formatPkr } from '../src/features/masters/master-model.ts';
 import { navigation,pageLabel } from '../src/app/navigation.ts';
 test('product form validates stock thresholds and exact prices without rounding',()=>{
  const d={...draftFrom(),name:' 10 L ',size:'10 L',lowStockThreshold:'12',sellingPrice:'1.20'};
  assert.deepEqual(validateDraft('products',d),{});
- assert.deepEqual(draftPayload('products',d),{name:'10 L',notes:'',size:'10 L',lowStockThreshold:12,sellingPrice:'1.20',costPrice:null});
+ assert.deepEqual(draftPayload('products',d),{name:'10 L',notes:'',size:'10 L',variant:null,lowStockThreshold:12,sellingPrice:'1.20',costPrice:null});
  for(const value of ['-1','1.5','1e3','2147483648'])assert.ok(validateDraft('products',{...d,lowStockThreshold:value}).lowStockThreshold);
  for(const value of ['-1','1.001','1e2',''])assert.ok(validateDraft('products',{...d,sellingPrice:value}).sellingPrice);
  assert.equal(formatPkr('999999999999.9'),'PKR 999,999,999,999.90');
@@ -49,4 +49,16 @@ test('business API sends cookie credentials and CSRF on writes, validates respon
   globalThis.fetch=async()=>Response.json({data:{...row,sellingPrice:1.2}});
   await assert.rejects(createMaster('products',{requestId:'k'}),e=>e.status===0);
  }finally{globalThis.fetch=oldFetch;}
+});
+test('a chosen product says which dana it is made from, once',()=>{
+ assert.equal(productLabel({name:'Can',variant:'PURE'}),'Can (Pure)');
+ assert.equal(productLabel({name:'Recycled can',variant:'RECYCLED'}),'Recycled can');
+ assert.equal(productLabel({name:'Can',variant:null}),'Can');
+});
+test('a product keeps its variant, and lists can be narrowed by it',()=>{
+ assert.equal(draftPayload('products',{...draftFrom(),name:'Can',variant:'RECYCLED'}).variant,'RECYCLED');
+ assert.equal(draftFrom({variant:'PURE'}).variant,'PURE');
+ const q={search:'',status:'active',sort:'name',direction:'asc',page:1,pageSize:20};
+ assert.equal(new URLSearchParams(queryString(q)).has('variant'),false);
+ assert.equal(new URLSearchParams(queryString({...q,variant:'PURE'})).get('variant'),'PURE');
 });

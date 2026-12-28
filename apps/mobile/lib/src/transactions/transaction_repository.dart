@@ -4,7 +4,44 @@ import '../api/api_client.dart';
 import '../auth/auth_controller.dart';
 import '../common/paged_controller.dart';
 import '../common/paged_query.dart';
+import '../common/widgets/list_filters.dart';
+import '../masters/master_models.dart';
 import 'transaction_models.dart';
+
+/// What each kind can be filtered by, as on the web.
+ListFilters transactionFilters(TxKind kind) => ListFilters(
+  dates: true,
+  sorts: [
+    ...SortOption.documents,
+    if (!kind.isInventory) ...SortOption.amounts,
+  ],
+  statuses: {
+    if (kind.isBill) ...{
+      'OPEN': 'Awaiting payment',
+      'PAID': 'Paid',
+      'DRAFT': 'Draft',
+    } else
+      'POSTED': 'Posted',
+    'REVERSED': 'Reversed',
+    'REVERSAL': 'Reversal',
+  },
+  party: switch (kind) {
+    TxKind.saleReturn || TxKind.customerRefund => MasterKind.customers,
+    TxKind.purchaseReturn || TxKind.supplierRefund => MasterKind.suppliers,
+    _ when kind.needsCustomer => MasterKind.customers,
+    _ when kind.needsSupplier => MasterKind.suppliers,
+    _ => null,
+  },
+  product: kind.isInventory && !kind.isMaterial,
+  material:
+      kind.isMaterial ||
+      kind == TxKind.production ||
+      kind.isBill ||
+      kind == TxKind.purchaseReturn,
+  employee: kind == TxKind.production,
+  category: kind == TxKind.expense,
+  amount: !kind.isInventory,
+);
 
 class TransactionRepository {
   const TransactionRepository(this._client);
@@ -57,7 +94,7 @@ class TxQueryController extends Notifier<ListQuery> {
 
   final TxKind kind;
 
-  // Transactions sort newest first by date; there is no status filter.
+  // Newest first. Status is one of the kind's own filters.
   @override
   ListQuery build() {
     ref.watch(accountProvider);

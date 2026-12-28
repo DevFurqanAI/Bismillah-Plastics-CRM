@@ -16,6 +16,7 @@ const key = (user:string) => 'bp-unconfirmed:'+user;
 const sending = new Set<string>();
 const listeners = new Set<() => void>();
 /// Used when the browser refuses storage, so that a retry within the page works.
+/// It is gone when the page is, so `keptOnDevice` tells the user which it is.
 const fallback = new Map<string,string>();
 let owner: string|undefined;
 let shown: readonly Pending[] = [];
@@ -42,6 +43,8 @@ function publish() {
 /// Shows the journal of whoever is signed in, and of nobody else.
 export function openJournal(user?:string) {if (owner!==user) {owner=user;publish();}}
 export const unconfirmed = () => shown;
+/// Whether what is unconfirmed would still be here after closing the page.
+export const keptOnDevice = () => !owner || !fallback.has(owner);
 export function watchJournal(listener:() => void) {
   // Another tab may settle an entry.
   const changed = (event:StorageEvent) => {if (owner && event.key===key(owner)) publish();};
@@ -60,12 +63,13 @@ export function provesUnsaved(error:unknown, repeated:boolean) {
   return ![403,426].includes(error.status) || !repeated;
 }
 
+const registers: Record<string,string|undefined> = {accounts:'account',employees:'employee','expense-categories':'expense category'};
 function describe(path:string, body:Record<string,unknown>) {
   const kind = typeof body.kind==='string' ? body.kind.toLowerCase().replaceAll('_',' ') : 'entry';
   const name = path.endsWith('/reverse')||path.endsWith('/cancel') ? 'reversal' : path.endsWith('/issue') ? 'issue of a draft'
     : path.endsWith('/returns') ? 'return of goods' : path.endsWith('/cost-corrections') ? 'cost of damaged stock' : path.endsWith('/release') ? 'removal of an allocation' : path==='/erp/allocations' ? 'allocation of a payment'
     : path==='/sales/invoices' ? 'sales invoice' : path==='/sales/receipts' ? 'invoice payment'
-    : path==='/finished-stock/opening' ? 'opening stock' : ['/customers','/suppliers','/products'].includes(path) ? `new ${path.slice(1,-1)} ${String(body.name)}` : path.startsWith('/erp/registers') ? 'new '+path.split('/').at(-1) : kind;
+    : path==='/finished-stock/opening' ? 'opening stock' : path==='/materials/opening' ? 'opening stock of a material' : ['/materials','/customers','/suppliers','/products'].includes(path) ? `new ${path.slice(1,-1)} ${String(body.name)}` : path.startsWith('/erp/registers/') ? `new ${registers[path.split('/')[3]] ?? 'record'} ${String(body.name)}` : kind;
   const amount = typeof body.amount==='string' ? ' of PKR '+body.amount : '';
   const date = typeof body.date==='string' ? ' dated '+body.date : '';
   return name[0].toUpperCase()+name.slice(1)+amount+date;

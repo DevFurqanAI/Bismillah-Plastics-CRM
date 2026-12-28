@@ -19,6 +19,7 @@
     "auth:bootstrap": "npm run build && node --env-file=.env dist/auth/bootstrap-cli.js",
     "auth:test:deploy": "prisma migrate deploy --config prisma7.auth-test.config.ts",
     "auth:test:db": "npm run build && node --test --test-concurrency=1 test/auth-database.test.mjs test/session-database.test.mjs test/access-database.test.mjs test/mfa-database.test.mjs test/recovery-database.test.mjs test/auth-security-database.test.mjs test/master-database.test.mjs test/sales-database.test.mjs test/erp-database.test.mjs test/remediation-database.test.mjs test/security-database.test.mjs test/finance-database.test.mjs test/contract-database.test.mjs",
+    "auth:recover-admin": "npm run build && node --env-file=.env dist/auth/bootstrap-cli.js recover",
     "test:db:isolated": "npm run build && node scripts/isolated-db-tests.mjs",
     "auth:mfa:key": "node scripts/setup-mfa-key.mjs",
     "openapi:export": "npm run build && node scripts/export-openapi.mjs"

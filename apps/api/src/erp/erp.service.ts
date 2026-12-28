@@ -5,7 +5,10 @@ import { businessDateAt } from '../common/utils/business-date.js';
 import { formatMoney, parseMoney } from '../common/utils/money.js';
 import { paginated, paginationOffset, single } from '../common/pagination/pagination.js';
 import { documentNumber, literalSearch } from '../masters/master.schemas.js';
+import { productLabel } from '../common/utils/search.js';
 import { active, checkAccount, conflict, day, DISCARDED, discardRequest, found, issuedAs, lockedProduct, moveStock, paymentAccount, post, totals, type Tx } from './posting.js';
+import { checkUnit, consumption, lineTotal, lockedMaterial, moveMaterial, purchaseLines, quantityOf, recycling, snapshot } from './materials.js';
+import { formatQuantity, parseQuantity } from '../common/utils/quantity.js';
 import { allocate, billSettled, creditsAt, documentsAt, loadTransaction, moneyOf, readTransaction, refund, release, transactionDetail as detail, viewTransaction, type Scope } from './settlement.js';
 import type { AllocationInput, LedgerQuery, Listing, OpenItemsQuery, PostingInput, ReleaseInput, ReversalInput, TransactionInput, CostCorrectionInput } from './erp.schemas.js';
 
@@ -36,8 +39,10 @@ async function receive(tx: Tx, id: string, input: {paid: string; accountId?: str
   }
   const supplier = active(found(await tx.supplier.findUnique({where: {id: bill.supplierId}})));
   const issued = await issuedAs(tx, supplier);
-  for (const item of [...bill.lines].sort((a, b) => a.productId.localeCompare(b.productId))) {
-    await moveStock(tx, {productId: item.productId, quantity: item.quantity, date: bill.date, kind: 'PURCHASE', transactionId: id, actorId});
+  // A draft from before materials would put bought goods into finished stock.
+  if (bill.lines.length) conflict('LEGACY_PURCHASE', 'This draft lists finished products. Cancel it and enter the bill again with materials or services.');
+  for (const item of bill.supplies) {
+    if (item.materialId) await moveMaterial(tx, {materialId: item.materialId, quantity: quantityOf(item.quantity), date: bill.date, kind: 'PURCHASE', transactionId: id, actorId});
   }
   await tx.businessTransaction.update({where: {id}, data: {state: 'POSTED', postedAt: new Date(), postedBy: actorId, partyName: supplier.name, issuedAs: issued}});
   if (input.accountId) await supplierPayment(tx, {supplierId: supplier.id, partyName: supplier.name, issuedAs: issued, date: bill.date, amount: input.paid,
@@ -91,10 +96,13 @@ export class ErpService {
       amount: q.minAmount||q.maxAmount ? {gte:q.minAmount,lte:q.maxAmount} : undefined,
       employeeId: q.employeeId, categoryId: q.categoryId,
       ...(q.productId ? {lines: {some: {productId: q.productId}}} : {}),
+      ...(q.materialId ? {supplies: {some: {materialId: q.materialId}}} : {}),
       AND: [
         q.partyId ? {OR: [{supplierId: q.partyId}, {customerId: q.partyId}]} : {},
         status,
         q.search ? {OR: [...['reference','partyName','notes'].map(key => ({[key]: {contains: literalSearch(q.search), mode: 'insensitive'}})),
+          {lines: {some: {productName: {contains: literalSearch(q.search), mode: 'insensitive'}}}},
+          {supplies: {some: {description: {contains: literalSearch(q.search), mode: 'insensitive'}}}},
           ...(number ? [{number}] : [])]} : {},
       ],
     };
@@ -117,13 +125,9 @@ export class ErpService {
       const kind = input.kind;
       if (kind === 'PURCHASE') {
         const supplier = active(found(await tx.supplier.findUnique({where: {id: input.supplierId}})));
-        const items = [];
-        for (const item of [...input.lines].sort((a, b) => a.productId.localeCompare(b.productId))) {
-          const product = active(await lockedProduct(tx, item.productId));
-          items.push({...item, productName: product.name, total: formatMoney(parseMoney(item.rate) * BigInt(item.quantity))});
-        }
+        const supplies = await purchaseLines(tx, input.lines, input.discount, input.charges);
         const bill = await tx.businessTransaction.create({data: {...base, kind, supplierId: supplier.id,
-          state: 'DRAFT', partyName: supplier.name, ...totals(input.lines, input.discount, input.charges), lines: {create: items}}});
+          state: 'DRAFT', partyName: supplier.name, ...totals(input.lines.map(lineTotal), input.discount, input.charges), supplies: {create: supplies}}});
         if (!input.draft) await receive(tx, bill.id, input, actorId);
         return bill.id;
       }
@@ -135,12 +139,46 @@ export class ErpService {
           if (base.date < employee.joiningDate) conflict('EMPLOYEE_DATE', 'Production date precedes the employee’s joining date.');
         }
         const quantity = kind === 'DAMAGE' ? -input.quantity : input.quantity;
-        const record = await tx.businessTransaction.create({data: {...base, ...stamp, kind, employeeId,
-          lines: {create: {productId: product.id, productName: product.name, quantity, rate: '0', total: '0',
+        if (kind === 'PRODUCTION' && !input.materials) {
+          conflict('MATERIALS_REQUIRED', 'Production now records the dana and colour used. Reload the page or install the latest app.');
+        }
+        const supplies = kind === 'PRODUCTION' ? await consumption(tx, product, input.materials!) : [];
+        const record = await tx.businessTransaction.create({data: {...base, ...stamp, kind, employeeId, supplies: {create: supplies},
+          lines: {create: {productId: product.id, productName: productLabel(product), quantity, rate: '0', total: '0',
             // Fixed here, so a later change of cost cannot rewrite a past loss.
             // Production is not costed: finished goods enter at standard cost.
             unitCost: kind === 'PRODUCTION' ? null : product.costPrice}}}});
         await moveStock(tx, {date: base.date, notes: base.notes, actorId, productId: product.id, kind, quantity, transactionId: record.id});
+        for (const item of supplies) {
+          await moveMaterial(tx, {date: base.date, notes: base.notes, actorId, transactionId: record.id, materialId: item.materialId, quantity: parseQuantity(item.quantity), kind: 'CONSUMPTION'});
+        }
+        return record.id;
+      }
+      if (kind === 'RECYCLING') {
+        const supplies = await recycling(tx, input);
+        const record = await tx.businessTransaction.create({data: {...base, ...stamp, kind, supplies: {create: supplies}}});
+        for (const item of supplies) {
+          await moveMaterial(tx, {date: base.date, notes: base.notes, actorId, transactionId: record.id, materialId: item.materialId, quantity: parseQuantity(item.quantity),
+            kind: item.position ? 'RECYCLED' : 'SCRAP_USED'});
+        }
+        return record.id;
+      }
+      if (kind === 'MATERIAL_ADJUSTMENT' || kind === 'MATERIAL_DAMAGE' || kind === 'MATERIAL_COUNT') {
+        const material = active(await lockedMaterial(tx, input.materialId));
+        // A count is compared with the book as it stands here, under the lock.
+        const book = quantityOf(material.quantity), counted = kind === 'MATERIAL_COUNT' ? parseQuantity(input.countedQuantity) : 0n;
+        const quantity = kind === 'MATERIAL_COUNT' ? counted - book : parseQuantity(input.quantity) * (kind === 'MATERIAL_DAMAGE' ? -1n : 1n);
+        const record = await tx.businessTransaction.create({data: {...base, ...stamp, kind, supplies: {create: {...snapshot(material), position: 0, quantity: formatQuantity(quantity),
+          ...(kind === 'MATERIAL_COUNT' ? {basis: 'COUNTED', bookQuantity: formatQuantity(book), countedQuantity: input.countedQuantity} : {})}}}});
+        if (kind === 'MATERIAL_COUNT') {
+          checkUnit(material, counted);
+          if (await tx.materialMovement.findFirst({where: {materialId: material.id, date: {gt: base.date}}, select: {id: true}})) {
+            conflict('STOCK_DATE_CONFLICT', 'Stock of ' + material.name + ' has moved since that date, so the count cannot be compared with it.');
+          }
+        }
+        // A count that agrees is still worth keeping, but moves nothing.
+        if (quantity) await moveMaterial(tx, {date: base.date, notes: base.notes, actorId, transactionId: record.id, materialId: material.id, quantity,
+          kind: kind.slice('MATERIAL_'.length)});
         return record.id;
       }
       if (kind === 'SUPPLIER_PAYMENT') {
@@ -283,7 +321,14 @@ export class ErpService {
         lines: {create: original.lines.map(l => ({productId: l.productId, productName: l.productName, quantity: -l.quantity, rate: l.rate, total: l.total,
           // The recorded cost, so a loss is undone at the amount it was taken.
           unitCost: l.unitCost, saleLineId: l.saleLineId, purchaseLineId: l.purchaseLineId, discount: l.discount, charges: l.charges, damagedQuantity: l.damagedQuantity}))},
+        supplies: {create: original.supplies.map(l => ({position: l.position, materialId: l.materialId, categoryId: l.categoryId, description: l.description,
+          classification: l.classification, unit: l.unit, quantity: l.quantity.negated(), rate: l.rate, total: l.total, discount: l.discount, charges: l.charges,
+          basis: l.basis, bookQuantity: l.bookQuantity, countedQuantity: l.countedQuantity, purchaseLineId: l.purchaseLineId}))},
       }});
+      for (const item of original.supplies) {
+        const quantity = -quantityOf(item.quantity);
+        if (item.materialId && quantity) await moveMaterial(tx, {materialId: item.materialId, quantity, date, kind: 'REVERSAL', transactionId: result.id, actorId, notes: input.notes}, true);
+      }
       for (const item of [...original.lines].sort((a, b) => a.productId.localeCompare(b.productId))) {
         // Units that came back damaged never entered stock, so none leave it.
         const quantity = item.damagedQuantity - item.quantity;

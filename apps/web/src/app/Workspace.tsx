@@ -1,9 +1,9 @@
-import { UnconfirmedNotice, UnconfirmedPage } from './Unconfirmed';
+import { LossWarning, UnconfirmedNotice, UnconfirmedPage } from './Unconfirmed';
 import { ActionLink, LeaveGuard, retainNavigationFor, useWorkspaceNavigation } from './record-navigation';
 import { useEffect, useLayoutEffect,useRef, useState } from 'react';
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useParams } from 'react-router';
 import { ArrowLeftRight, BarChart3, BookOpen, Boxes, Building2, ChartNoAxesCombined, ChevronDown, ChevronLeft, ChevronRight,
-  Factory, LayoutDashboard, LogOut, Menu, Package, Plus, ReceiptText, Search, Settings, ShieldCheck, Truck, UserRound, Users, Wallet,
+  Factory, Layers, LayoutDashboard, LogOut, Menu, Package, Plus, ReceiptText, Search, Settings, ShieldCheck, Truck, UserRound, Users, Wallet,
 } from 'lucide-react';
 import { Button, EmptyState, Notice, PageHeader, Panel } from '../components/ui';
 import { useAuth } from '../features/auth/AuthProvider';
@@ -11,19 +11,22 @@ import { SecurityPage } from '../features/auth/SecurityPage';
 import { MasterPage } from '../features/masters/MasterPages';
 import { masterKinds } from '../features/masters/master-model';
 import { listMasters } from '../features/masters/master-api';
+import { MaterialPage } from '../features/materials/MaterialPages';
+import { classLabels, type Material } from '../features/materials/material-model';
 import { SalesPage } from '../features/sales/SalesPages';
 import { Dashboard, Reports } from '../features/erp/Analytics';
 import { Administration, RegisterEditor, RegisterList, SettingsPage } from '../features/erp/Registers';
 import { Ledger } from '../features/erp/Ledger';
 import { TransactionDetail, TransactionList, TransactionNew, transactionRoutes } from '../features/erp/Transactions';
-import { type BusinessKind, type Register } from '../features/erp/api';
+import { page as listPage, type BusinessKind, type Register } from '../features/erp/api';
+import { apiQuery } from './query-contract';
 import { groups, navigation, pageLabel, parentPage, roleLabel } from './navigation';
 
 const icons = {dashboard:LayoutDashboard,customers:Users,invoices:ReceiptText,payments:Wallet,ledger:BookOpen,
-  suppliers:Truck,products:Package,inventory:Boxes,production:Factory,accounts:Building2,expense:ReceiptText,
+  suppliers:Truck,products:Package,materials:Layers,inventory:Boxes,production:Factory,accounts:Building2,expense:ReceiptText,
   transfer:ArrowLeftRight,reports:BarChart3,profit:ChartNoAxesCombined,settings:Settings,admin:ShieldCheck};
 const transactionKinds:BusinessKind[]=['PURCHASE','SUPPLIER_PAYMENT','CUSTOMER_PAYMENT','PRODUCTION','EXPENSE','TRANSFER','ADJUSTMENT','DAMAGE','CONTRIBUTION','WITHDRAWAL',
-  'SALE_RETURN','PURCHASE_RETURN','CUSTOMER_REFUND','SUPPLIER_REFUND'];
+  'SALE_RETURN','PURCHASE_RETURN','CUSTOMER_REFUND','SUPPLIER_REFUND','RECYCLING','MATERIAL_ADJUSTMENT','MATERIAL_DAMAGE','MATERIAL_COUNT'];
 const registers:Register[]=['accounts','employees','expense-categories'];
 function AccessDenied(){return <Panel><EmptyState title="Access denied" description="Your account does not have permission for this page." action={<Link to="/">Dashboard</Link>}/></Panel>;}
 type Links=ReturnType<typeof navigation>;
@@ -50,7 +53,7 @@ function Palette({links,access,onClose}: {links:Links;access:{permissions:readon
 
   const term=search.trim();
   useEffect(()=>{
-    // Two characters keeps a single keystroke from querying three endpoints.
+    // Two characters keeps a single keystroke from querying four endpoints.
     if(term.length<2){setRecords([]);setSearching(false);return;}
     const controller=new AbortController();
     setSearching(true);
@@ -60,7 +63,13 @@ function Palette({links,access,onClose}: {links:Links;access:{permissions:readon
         ['suppliers','suppliers.read','suppliers'],
         ['products','products.read','products'],
       ] as const).filter(([,permission])=>access.permissions.includes(permission));
-      void Promise.all(sources.map(async ([kind,,icon])=>{
+      const materials=async():Promise<PaletteOption[]>=>{
+        if(!access.permissions.includes('products.read'))return [];
+        try{return (await listPage<Material>('/materials'+apiQuery('/materials',{page:1,pageSize:5,search:term}),controller.signal)).data.map(row=>
+          ({key:'materials:'+row.id,path:'/materials/'+row.id,label:row.name,caption:classLabels[row.classification],icon:'materials'}));}
+        catch{return [];}
+      };
+      void Promise.all([materials(),...sources.map(async ([kind,,icon])=>{
         try{
           const page=await listMasters(kind,{page:1,pageSize:5,search:term,status:'active',sort:'name',direction:'asc'},controller.signal);
           return page.data.map((row):PaletteOption=>({
@@ -68,7 +77,7 @@ function Palette({links,access,onClose}: {links:Links;access:{permissions:readon
             caption:kind==='customers'?'Customer':kind==='suppliers'?'Supplier':'Product',icon,
           }));
         }catch{return [];}
-      })).then(groups=>{
+      })]).then(groups=>{
         if(controller.signal.aborted)return;
         setRecords(groups.flat());
         setSearching(false);
@@ -84,7 +93,7 @@ function Palette({links,access,onClose}: {links:Links;access:{permissions:readon
   return <dialog ref={dialog} className="command-palette" aria-label="Search records and pages" onCancel={e=>{e.preventDefault();onClose();}}
     onClick={e=>{if(e.target===e.currentTarget)onClose();}}>
     <div className="palette-inner">
-      <div className="palette-input"><Search size={20}/><input autoFocus aria-label="Search records and pages" placeholder="Search customers, suppliers, products or pages…" value={search} onChange={e=>{setSearch(e.target.value);setActive(0);}} onKeyDown={e=>{
+      <div className="palette-input"><Search size={20}/><input autoFocus aria-label="Search records and pages" placeholder="Search customers, suppliers, products, materials or pages…" value={search} onChange={e=>{setSearch(e.target.value);setActive(0);}} onKeyDown={e=>{
         if(!options.length)return;
         if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();setActive(i=>(i+(e.key==='ArrowDown'?1:-1)+options.length)%options.length);}
         if(e.key==='Enter'){e.preventDefault();dialog.current?.querySelectorAll<HTMLAnchorElement>('.palette-results a')[active]?.click();}
@@ -146,7 +155,9 @@ function QuickCreate({access}: {access:{permissions:readonly string[]}}) {
     ['/purchases/new','New purchase bill','erp.write'],
     ['/expenses/new','Record expense','erp.write'],
     ['/customers/new','Add customer','customers.write'],
+    ['/production/new','Record production','erp.write'],
     ['/products/new','Add product','products.write'],
+    ['/materials/new','Add material','products.write'],
   ] as const).filter(([,,permission])=>access.permissions.includes(permission));
   if(!items.length)return null;
 
@@ -276,7 +287,7 @@ export function Workspace(){
       <div className="content workspace-content" id="workspace-content" tabIndex={-1}>
         <div className="page-motion" key={pathname}>
         {message&&<Notice tone="danger">{message}</Notice>}
-        {pathname!=='/unconfirmed'&&<UnconfirmedNotice/>}
+        <LossWarning/>{pathname!=='/unconfirmed'&&<UnconfirmedNotice/>}
         <SessionWarning expiresAt={identity.expiresAt}/>
         <Routes>
           <Route path="/" element={business?<Dashboard/>:<AccessDenied/>}/>
@@ -292,6 +303,10 @@ export function Workspace(){
             ['/finished-stock/opening','opening'],['/finished-stock/:id/movements','movements'],
           ] as const).map(([route,mode])=><Route key={route} path={route} element={
             access.permissions.includes(route.startsWith('/sales')?'sales.read':'stock.read')?<SalesPage key={mode} mode={mode}/>:<AccessDenied/>}/>)}
+          {([
+            ['/materials','list'],['/materials/new','new'],['/materials/opening','opening'],['/materials/report','report'],
+            ['/materials/:id','view'],['/materials/:id/edit','edit'],['/materials/:id/movements','movements'],
+          ] as const).map(([route,mode])=><Route key={route} path={route} element={access.permissions.includes('products.read')?<MaterialPage key={mode} mode={mode}/>:<AccessDenied/>}/>)}
           <Route path="/sales/ledger" element={<Navigate to="/customer-ledgers" replace/>}/>
           <Route path="/customer-ledgers" element={business?<Ledger key="customers" scope="customers"/>:<AccessDenied/>}/>
           <Route path="/supplier-ledgers" element={business?<Ledger key="suppliers" scope="suppliers"/>:<AccessDenied/>}/>

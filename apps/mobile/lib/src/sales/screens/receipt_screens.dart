@@ -5,8 +5,11 @@ import 'package:go_router/go_router.dart';
 import '../../api/api_exception.dart';
 import '../../auth/auth_controller.dart';
 import '../../common/business_date.dart';
+import '../../common/document.dart';
 import '../../common/money.dart';
+import '../../common/record_documents.dart';
 import '../../common/screens/not_found_screen.dart';
+import '../../common/share_file.dart';
 import '../../common/widgets/app_shell.dart';
 import '../../common/widgets/async_view.dart';
 import '../../common/widgets/paged_list.dart';
@@ -39,9 +42,10 @@ class ReceiptListScreen extends ConsumerWidget {
             total: value.total,
             searchHint: 'Search customer, reference or number…',
             showStatusFilter: false,
+            filters: receiptFilters,
             onChanged: ref.read(receiptQueryProvider.notifier).update,
           ),
-          filtered: query.search.isNotEmpty,
+          filtered: query.search.isNotEmpty || query.filterCount > 0,
           emptyTitle: 'No payments yet',
           emptyMessage: 'Record a payment from the invoice it settles.',
           onRefresh: controller.refresh,
@@ -113,7 +117,18 @@ class _ReceiptDetailScreenState extends ConsumerState<ReceiptDetailScreen> {
       return const RecordUnavailableScreen(title: 'Payment');
     }
     return Scaffold(
-      appBar: AppBar(title: const Text('Payment received')),
+      appBar: AppBar(
+        title: const Text('Payment received'),
+        actions: [
+          if (record case AsyncData(value: final receipt))
+            ShareButton(
+              files: {
+                'Share or print receipt': () =>
+                    documentFile(ref, receiptDocument(receipt)),
+              },
+            ),
+        ],
+      ),
       body: switch (record) {
         AsyncError(:final error) => ErrorState(
           error: error,

@@ -37,6 +37,25 @@ class RegisterListScreen extends ConsumerWidget {
 
     return AppShell(
       title: kind.plural,
+      actions: [
+        // As on the web, owner money is reached from the accounts it moves.
+        if (kind == RegisterKind.accounts)
+          PopupMenuButton<String>(
+            tooltip: 'Owner money',
+            icon: const Icon(Icons.savings_outlined),
+            onSelected: (route) => context.push(route),
+            itemBuilder: (_) => const [
+              PopupMenuItem(
+                value: '/transactions/CONTRIBUTION',
+                child: Text('Owner contributions'),
+              ),
+              PopupMenuItem(
+                value: '/transactions/WITHDRAWAL',
+                child: Text('Owner withdrawals'),
+              ),
+            ],
+          ),
+      ],
       floatingActionButton: canWrite
           ? FloatingActionButton.extended(
               onPressed: openForm,

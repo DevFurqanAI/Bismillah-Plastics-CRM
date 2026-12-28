@@ -70,6 +70,11 @@ android {
     }
 
     buildTypes {
+        debug {
+            // The device test clears its app's data, so it gets an app of its
+            // own beside the real one. See integration_test/device_test.dart.
+            if (project.hasProperty("deviceTest")) applicationIdSuffix = ".devicetest"
+        }
         release {
             // No key, no signature: the release build is left unsigned rather
             // than falling back to the debug key, which the Flutter template

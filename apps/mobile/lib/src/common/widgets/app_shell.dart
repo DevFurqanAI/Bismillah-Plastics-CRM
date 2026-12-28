@@ -77,6 +77,7 @@ const navGroups = <NavGroup>[
   ]),
   NavGroup('Operations', [
     NavItem('Products', '/products', Icons.category_outlined, 'products.read'),
+    NavItem('Materials', '/materials', Icons.layers_outlined, 'products.read'),
     NavItem('Inventory', '/inventory', Icons.warehouse_outlined, 'stock.read'),
     NavItem(
       'Production',

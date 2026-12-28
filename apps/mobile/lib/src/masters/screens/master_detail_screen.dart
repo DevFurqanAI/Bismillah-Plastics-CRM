@@ -175,6 +175,14 @@ class _DetailsState extends ConsumerState<_Details> {
           ),
           if (product.size.isNotEmpty) _Row('Size', product.size),
           _Row(
+            'Made from',
+            product.variant?.label ?? 'Not set',
+            note: product.variant == null
+                ? 'Say whether it is made from pure or recycled dana before '
+                      'recording its production.'
+                : null,
+          ),
+          _Row(
             'Low stock alert',
             product.lowStockThreshold == null
                 ? 'Not set'
@@ -191,6 +199,22 @@ class _DetailsState extends ConsumerState<_Details> {
         ],
 
         if (record.notes.isNotEmpty) _Row('Notes', record.notes),
+
+        if (product?.variant case final variant? when widget.canWrite)
+          OutlinedButton.icon(
+            onPressed: () => Navigator.push<bool>(
+              context,
+              MaterialPageRoute(
+                builder: (_) =>
+                    MasterFormScreen(kind: widget.kind, like: product),
+              ),
+            ),
+            icon: const Icon(Icons.copy_outlined),
+            label: Text('Add the ${variant.other.name} version'),
+            style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(vertical: 14),
+            ),
+          ),
 
         // Parties have a ledger; products do not.
         if (party != null) ...[

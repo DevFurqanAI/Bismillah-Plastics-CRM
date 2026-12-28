@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import type { Prisma } from '../generated/prisma/client.js';
 import { DatabaseService } from '../database/database.service.js';
 import { ApiError } from '../common/http/api-error.js';
 import { hashPassword, verifyPassword } from './password.js';
@@ -12,6 +13,10 @@ const invalidLogin = () => new ApiError('INVALID_CREDENTIALS', 'Invalid email or
 const unauthorized = () => new ApiError('UNAUTHORIZED', 'Authentication required.', 401);
 const invalidChallenge = () => new ApiError('INVALID_MFA', 'Code rejected or challenge expired. Retry or sign in again.', 401);
 function key(){try{return readMfaKey();}catch{throw new ApiError('MFA_UNAVAILABLE','Multi-factor authentication is not configured on the server.',503);}}
+/// Keeps sign-in and session events after the session row is gone. No address,
+/// device name, token or code: only who, what and when.
+type AuthEvent = 'SIGN_IN_WEB'|'SIGN_IN_PHONE'|'SIGN_OUT'|'SESSION_REVOKE'|'AUTHENTICATOR_ENROL'|'RECOVERY_CODES_CREATE'|'RECOVERY_CODE_USE'|'PASSWORD_CHANGE';
+const record=(tx:Prisma.TransactionClient,userId:string,action:AuthEvent)=>tx.businessAudit.create({data:{actorId:userId,subjectId:userId,action}});
 @Injectable()
 export class AuthService {
   private readonly signIns = new AttemptWindow();
@@ -77,6 +82,8 @@ export class AuthService {
       const token=newToken(),expiresAt=new Date(now.getTime()+sessionSecondsFor(client)*1000);
       await tx.authSession.create({data:{userId:user.id,tokenHash:tokenHash(token),expiresAt,mfaVerifiedAt:now,
         clientType:storedClient(client)}});
+      if(user.mfaSecret===null||replacing)await record(tx,user.id,'AUTHENTICATOR_ENROL');
+      await record(tx,user.id,client==='native'?'SIGN_IN_PHONE':'SIGN_IN_WEB');
       const {id,email,displayName,role,isActive,mustChangePassword}=user;
       return {token,data:{id,email,displayName,role,isActive,mustChangePassword},expiresAt};
     });
@@ -108,6 +115,7 @@ export class AuthService {
       await tx.authSession.deleteMany({where:{userId}});
       const token=newToken(),expiresAt=new Date(now.getTime()+sessionSecondsFor(client)*1000);
       await tx.authSession.create({data:{userId,tokenHash:tokenHash(token),expiresAt,mfaVerifiedAt:now,clientType:session.clientType}});
+      await record(tx,userId,'RECOVERY_CODES_CREATE');
       return {token,codes,remaining:codes.length,expiresAt,client};
     });
     if(!result)throw invalidChallenge();return result;
@@ -131,7 +139,7 @@ export class AuthService {
       await tx.appUser.update({where: {id: userId}, data: {passwordHash, mfaLastStep: step, mustChangePassword: false}});
       await tx.mfaChallenge.deleteMany({where: {userId}});
       await tx.authSession.deleteMany({where: {userId}});
-      await tx.businessAudit.create({data: {actorId: userId, subjectId: userId, action: 'PASSWORD_CHANGE'}});
+      await record(tx, userId, 'PASSWORD_CHANGE');
       return true;
     });
     if (!success) throw invalidChallenge();
@@ -147,6 +155,7 @@ export class AuthService {
       if(!pending||pending.tokenHash!==hash||pending.replacing||pending.pendingSecret!==null||pending.expiresAt<=now||pending.attempts>=5||!user?.isActive||!user.mfaSecret||pending.passwordStamp!==tokenHash(user.passwordHash))return null;
       const deleted=await tx.recoveryCode.deleteMany({where:{userId,codeHash:recoveryHash(userId,code)}});
       if(deleted.count!==1){await tx.mfaChallenge.update({where:{userId},data:{attempts:{increment:1}}});return null;}
+      await record(tx,userId,'RECOVERY_CODE_USE');
       const next=newToken(),setupKey=newSecret(),expiresAt=new Date(now.getTime()+300000);
       await tx.authSession.deleteMany({where:{userId}});
       await tx.mfaChallenge.update({where:{userId},data:{tokenHash:tokenHash(next),pendingSecret:encryptSecret(setupKey,userId,encryptionKey),replacing:true,expiresAt,attempts:0}});
@@ -178,17 +187,24 @@ export class AuthService {
   /// kinds they do not know as expenses, and have no line for inventory loss.
   /// Those figures are right until the first record of a new kind exists, so
   /// they keep working until then and are asked to update afterwards.
-  async requireCurrentApp(): Promise<void> {
+  async requireCurrentApp(features: ReadonlySet<string>): Promise<void> {
+    const settlement = features.has('settlement'), materials = features.has('materials');
+    if (settlement && materials) return;
     const [{ used }] = await this.database.requireClient().$queryRaw<{ used: boolean }[]>`
-      SELECT EXISTS (SELECT 1 FROM payment_allocations)
+      SELECT (NOT ${materials} AND EXISTS (SELECT 1 FROM materials)) OR (NOT ${settlement} AND (EXISTS (SELECT 1 FROM payment_allocations)
         OR EXISTS (SELECT 1 FROM business_transactions WHERE kind IN ('SALE_RETURN','PURCHASE_RETURN','CUSTOMER_REFUND','SUPPLIER_REFUND',
           'CUSTOMER_OPENING_CREDIT','SUPPLIER_OPENING_ADVANCE','ACCOUNT_OPENING_CORRECTION'))
         OR EXISTS (SELECT 1 FROM business_lines l JOIN business_transactions t ON t.id = l.transaction_id WHERE t.kind = 'DAMAGE' AND l.unit_cost IS NOT NULL)
-        OR EXISTS (SELECT 1 FROM cost_corrections) used`;
+        OR EXISTS (SELECT 1 FROM cost_corrections))) used`;
     if (used) throw new ApiError('APP_UPDATE_REQUIRED', 'This version would show wrong balances. In a browser, reload the page. On a phone, install the latest app.', 426);
   }
   async logout(token?: string): Promise<void> {
-    if (token) await this.database.requireClient().authSession.deleteMany({ where: { tokenHash: tokenHash(token) } });
+    if (!token) return;
+    const where = {tokenHash: tokenHash(token)};
+    await this.database.requireClient().$transaction(async tx => {
+      const session = await tx.authSession.findUnique({where, select: {userId: true}});
+      if (session && (await tx.authSession.deleteMany({where})).count) await record(tx, session.userId, 'SIGN_OUT');
+    });
   }
   /// Extends a native session so the app need not ask for password and MFA
   /// daily. The credential itself is not rotated: a rotated token whose reply
@@ -219,8 +235,12 @@ export class AuthService {
   /// Revokes one of the caller's sessions, or every one except the current.
   async revokeSessions(userId: string, credential?: Credential, id?: string) {
     if (!credential) throw unauthorized();
-    const {count} = await this.database.requireClient().authSession.deleteMany({where: id
-      ? {userId, id} : {userId, tokenHash: {not: tokenHash(credential.token)}}});
+    const count = await this.database.requireClient().$transaction(async tx => {
+      const {count} = await tx.authSession.deleteMany({where: id
+        ? {userId, id} : {userId, tokenHash: {not: tokenHash(credential.token)}}});
+      if (count) await record(tx, userId, 'SESSION_REVOKE');
+      return count;
+    });
     if (id && count === 0) throw new ApiError('NOT_FOUND', 'Record not found.', 404);
   }
 }

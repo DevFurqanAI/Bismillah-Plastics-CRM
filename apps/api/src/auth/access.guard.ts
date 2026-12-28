@@ -4,7 +4,7 @@ import { ApiError } from '../common/http/api-error.js';
 import { ACCESS, type AccessPolicy, type AuthenticatedRequest } from './access.decorators.js';
 import { hasPermissions, permissionsFor } from './access-policy.js';
 import { AuthService } from './auth.service.js';
-import { isNativeClient, readCredential, requireTrustedWrite, understandsSettlement } from './session.js';
+import { isNativeClient, readCredential, requireTrustedWrite, featuresOf } from './session.js';
 
 @Injectable()
 export class AccessGuard implements CanActivate {
@@ -32,7 +32,7 @@ export class AccessGuard implements CanActivate {
     }
     // Signing in, account security and user administration stay available.
     const business = policy.permissions?.some(name => !name.startsWith('account.') && !name.startsWith('users.'));
-    if (business && !understandsSettlement(request)) await this.auth.requireCurrentApp();
+    if (business) await this.auth.requireCurrentApp(featuresOf(request));
     request.identity = identity;
     return true;
   }

@@ -1,3 +1,4 @@
+import { variantFilter } from '../masters/master.schemas.js';
 import { z } from 'zod';
 import { parseMoney } from '../common/utils/money.js';
 import { paginationSchema } from '../common/pagination/pagination.js';
@@ -12,7 +13,7 @@ export const invoiceSchema = z.strictObject({
   accountId: id.optional(), draft: z.boolean().default(false),
 }).superRefine((input, ctx) => {
   try {
-    const summary = totals(input.lines, input.discount, input.charges);
+    const summary = totals(input.lines.map(line => BigInt(line.quantity) * parseMoney(line.rate)), input.discount, input.charges);
     const paid = parseMoney(input.received);
     if (paid > parseMoney(summary.amount) || Boolean(input.accountId) !== (paid > 0n) || (input.draft && paid > 0n)) {
       ctx.addIssue({code: 'custom', path: ['received'], message: 'Check payment amount and account. Drafts cannot accept payments.'});
@@ -23,7 +24,7 @@ export const invoiceSchema = z.strictObject({
 });
 export const receiptSchema = z.strictObject({requestId: id, invoiceId: id, date, amount: positive, accountId: id, notes, reference: text(100).default('')});
 export const stockListSchema = paginationSchema.extend({
-  search:text(100).default(''), status:z.enum(['all','active','inactive']).default('all'),
+  search:text(100).default(''), status:z.enum(['all','active','inactive']).default('all'), variant: variantFilter,
   direction:z.enum(['asc','desc']).default('asc'),
 });
 export type StockQuery = z.output<typeof stockListSchema>;

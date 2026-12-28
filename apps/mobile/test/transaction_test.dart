@@ -87,12 +87,29 @@ void main() {
             .statusLabel,
         'Paid',
       );
-      // "Received" means the bill is posted but nothing has been paid yet.
+      // Posted, with nothing paid yet. The web calls it the same.
       expect(
         Transaction.fromJson(bill(status: 'UNPAID', outstanding: '51'))
             .statusLabel,
-        'Received',
+        'Unpaid',
       );
+    });
+
+    test('money moved between accounts is named by those accounts', () {
+      Transaction money(String kind, {String? out, String? into}) =>
+          Transaction.fromJson({
+            ...bill(),
+            'kind': kind,
+            'partyName': '',
+            'lines': <Object>[],
+            'outgoing': out == null ? null : {'name': out},
+            'incoming': into == null ? null : {'name': into},
+          });
+      expect(money('TRANSFER', out: 'Till', into: 'Bank').title, 'Till → Bank');
+      expect(money('CONTRIBUTION', into: 'Bank').title, 'Bank');
+      expect(money('WITHDRAWAL', out: 'Till').title, 'Till');
+      expect(money('CONTRIBUTION').title, 'Owner contribution');
+      expect(Transaction.fromJson(bill()).title, bill()['partyName']);
     });
 
     test('distinguishes a reversal from a reversed original', () {

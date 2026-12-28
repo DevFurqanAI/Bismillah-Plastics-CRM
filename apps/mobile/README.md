@@ -49,7 +49,8 @@ Six tests in `live_server_test.dart` are skipped here. They need a server, and
 run with `npm run test:db:isolated -w @bp/api -- mobile-client acceptance request-safety` from the root.
 
 `layout_test.dart` opens every screen on small phones and with large text, using
-replies recorded from the real API in `test/support/month.json`.
+replies recorded from the real API in `test/support/month.json`. When replies change shape,
+record them again: `BP_RECORD=1 npm run test:db:isolated -w @bp/api -- acceptance`.
 
 `integration_test/device_test.dart` works through a day on a real Android system.
 It types a fictional password and posts entries, so it runs only against the
@@ -57,11 +58,13 @@ throwaway server of `apps/api/test/device-database.test.mjs`. Build it first,
 then name the device:
 
 ```bash
-flutter build apk --debug --target integration_test/device_test.dart --dart-define=API_BASE_URL=http://127.0.0.1:4010/api/v1
+flutter build apk --debug -P deviceTest=true --target integration_test/device_test.dart --dart-define=API_BASE_URL=http://127.0.0.1:4010/api/v1
 BP_DEVICE=emulator-5554 npm run test:db:isolated -w @bp/api -- device
 ```
 
-That build replaces the ordinary debug APK. Build the app again afterwards.
+`deviceTest` gives it an application id of its own, so the CRM app on the device and
+its data are left alone; the test removes itself at the end. The file replaces the
+ordinary debug APK: build the app again afterwards.
 
 Once the API holds allocations, returns, refunds or the new openings, it refuses
 apps older than 1.2.0. See `docs/operations.md`.
@@ -173,5 +176,4 @@ The Play Store is not required. For a small, known set of users:
   is fresh rather than live.
 - A sleeping free-tier API takes longer to wake than the 10s connect timeout
   here, so the first request after an idle spell reads as a connection failure.
-- The invoice list searches by number, customer or notes and filters by status, but
-  has no date range yet, unlike the web list.
+- Files are PDF or CSV. Excel files and the dashboard's trend chart are web only.

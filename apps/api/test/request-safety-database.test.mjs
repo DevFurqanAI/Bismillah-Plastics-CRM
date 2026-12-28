@@ -70,10 +70,12 @@ test('a discarded request stays dead for every kind of posting, and only for its
     [`/sales/invoices/${sale.id}/cancel`, { date: today, notes: 'Undo' }],
     ['/erp/transactions', { date: today, kind: 'WITHDRAWAL', amount: '5', accountId: cash.id }],
     ['/customers', { name: 'Late' }], ['/suppliers', { name: 'Late' }], ['/products', { name: 'Late' }],
+    ['/erp/registers/employees', { name: 'Late', joiningDate: today }], ['/erp/registers/expense-categories', { name: 'Late' }],
   ];
   const picture = async () => JSON.stringify(await live.db.$queryRaw`SELECT (SELECT count(*)::int FROM sale_invoices) i, (SELECT count(*)::int FROM sale_receipts) r,
     (SELECT count(*)::int FROM business_transactions) t, (SELECT count(*)::int FROM stock_movements) m, (SELECT count(*)::int FROM payment_accounts) a,
-    (SELECT count(*)::int FROM customers) c, (SELECT count(*)::int FROM suppliers) s, (SELECT count(*)::int FROM products) p`);
+    (SELECT count(*)::int FROM customers) c, (SELECT count(*)::int FROM suppliers) s, (SELECT count(*)::int FROM products) p,
+    (SELECT count(*)::int FROM employees) e, (SELECT count(*)::int FROM expense_categories) x`);
   const before = await picture();
   for (const [path, input] of cases) {
     const body = { requestId: randomUUID(), ...input };
@@ -135,6 +137,31 @@ test('a repeated customer, supplier or product is one record', () => withLive(as
     await call(`${path}/${ids[0]}`, { method: 'PATCH', status: 400, body: { name: 'Renamed', revision: 2, requestId: randomUUID() } });
     assert.equal(await count(), 3);
   }
+}));
+
+test('a repeated employee or expense category is one record', () => withLive(async live => {
+  const headers = await live.signIn(await live.user(), 'native'), call = live.as(headers);
+  const stranger = live.as(await live.signIn(await live.user(), 'web'));
+  for (const [path, model, extra] of [['/erp/registers/employees', 'employee', { joiningDate: today }], ['/erp/registers/expense-categories', 'expenseCategory', {}]]) {
+    const count = () => live.db[model].count(), body = { requestId: randomUUID(), name: 'Same name', ...extra };
+    const copies = await Promise.all([1, 2, 3].map(() => live.send(path, { method: 'POST', headers, body })));
+    assert.deepEqual(copies.map(r => r.status), [201, 201, 201]);
+    const rows = (await Promise.all(copies.map(r => r.json()))).map(r => r.data);
+    assert.equal(new Set(rows.map(r => r.id)).size, 1); assert.equal(await count(), 1, model);
+    assert.equal('requestId' in rows[0], false);
+    assert.equal(await live.db.businessAudit.count({ where: { subjectId: rows[0].id } }), 1, 'one creation, one trace');
+    assert.equal((await call(path, { method: 'POST', status: 409, body: { ...body, name: 'Other' } })).error.code, 'REQUEST_REUSED');
+    await stranger(path, { method: 'POST', status: 409, body });
+    await call(path, { method: 'POST', status: 400, body: { ...body, requestId: 'x' } });
+    await call(`${path}/${rows[0].id}`, { method: 'PATCH', status: 400, body: { name: 'Renamed', ...extra, revision: 1, requestId: randomUUID() } });
+    // Clients that send no key work as they did.
+    await stranger(path, { method: 'POST', body: { name: 'Another name', ...extra } });
+    assert.equal(await count(), 2);
+  }
+  // Two people can share a name. Two categories cannot, as before.
+  await call('/erp/registers/employees', { method: 'POST', body: { requestId: randomUUID(), name: 'Same name', joiningDate: today } });
+  assert.equal(await live.db.employee.count(), 3);
+  await call('/erp/registers/expense-categories', { method: 'POST', status: 409, body: { requestId: randomUUID(), name: 'Same name' } });
 }));
 
 test('the phone app over a link that loses answers and delivers late', { skip: flutterMissing && 'Flutter is not installed' }, () => withLive(async live => {

@@ -2,8 +2,14 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mobile/src/masters/master_models.dart';
+import 'package:mobile/src/materials/material_models.dart';
+import 'package:mobile/src/common/business_date.dart';
 import 'package:mobile/src/common/paged_query.dart';
+import 'package:mobile/src/common/widgets/list_filters.dart';
 import 'package:mobile/src/sales/sales_repository.dart';
+import 'package:mobile/src/transactions/transaction_models.dart';
+import 'package:mobile/src/transactions/transaction_repository.dart';
 
 /// The server's query schemas are strict objects: an unsupported parameter is
 /// rejected with 400 VALIDATION_ERROR rather than ignored. These tests read the
@@ -112,6 +118,78 @@ void main() {
     for (final filter in InvoiceFilter.values) {
       if (filter.wire != null) expect(allowed, contains(filter.wire));
     }
+  });
+
+  /// The values the contract allows for a parameter.
+  Set<Object?> choices(String path, String name) {
+    final get = ((spec['paths'] as Map)[path] as Map)['get'] as Map;
+    final found = (get['parameters'] as List).cast<Map>().firstWhere(
+      (p) => p['name'] == name,
+    );
+    return ((found['schema'] as Map)['enum'] as List).toSet();
+  }
+
+  test('every filter and order offered is one the contract accepts', () {
+    void check(String path, ListFilters filters) {
+      expect(documented(path), containsAll(filters.parameters), reason: path);
+      for (final option in filters.sorts) {
+        expect(choices(path, 'sort'), contains(option.sort), reason: path);
+        expect(choices(path, 'direction'), contains(option.direction));
+      }
+      if (filters.statuses.isNotEmpty) {
+        expect(choices(path, 'status'), containsAll(filters.statuses.keys));
+      }
+    }
+
+    for (final kind in TxKind.known) {
+      check('/api/v1/erp/transactions', transactionFilters(kind));
+    }
+    check('/api/v1/sales/invoices', invoiceFilters);
+    check('/api/v1/sales/receipts', receiptFilters);
+    for (final path in ['/api/v1/products', '/api/v1/finished-stock']) {
+      expect(documented(path), contains('variant'));
+      expect(
+        choices(path, 'variant'),
+        containsAll(ProductVariant.choice.$2.keys),
+      );
+    }
+    expect(
+      choices('/api/v1/erp/reports/breakdown', 'variant'),
+      containsAll(ProductVariant.choice.$2.keys),
+    );
+    expect(choices('/api/v1/materials', 'classification'), {
+      for (final kind in MaterialClass.values) kind.wire,
+    });
+    for (final path in ['products', 'customers', 'suppliers']) {
+      check('/api/v1/$path', const ListFilters(sorts: SortOption.masters));
+    }
+  });
+
+  test('chosen filters are sent under the names the contract uses', () {
+    final query = const ListQuery(sort: 'amount', direction: 'asc').copyWith(
+      period: () => const Period.custom(DateRange('2026-01-02', '2026-02-03')),
+      filters: {
+        'status': const FilterValue('OPEN', 'Awaiting payment'),
+        'partyId': const FilterValue('p', 'Someone'),
+        'minAmount': const FilterValue('5', '5'),
+      },
+    );
+    expect(query.filterCount, 4);
+    expect(query.toParams(1, allow: ListQuery.transactions), {
+      'page': '1',
+      'pageSize': '20',
+      'sort': 'amount',
+      'direction': 'asc',
+      'from': '2026-01-02',
+      'to': '2026-02-03',
+      'status': 'OPEN',
+      'partyId': 'p',
+      'minAmount': '5',
+    });
+    final cleared = query.withoutFilters();
+    expect(cleared.filterCount, 0);
+    expect(cleared.sort, 'amount');
+    expect(cleared == query, isFalse);
   });
 
   test('endpoints that paginate only receive nothing else', () {

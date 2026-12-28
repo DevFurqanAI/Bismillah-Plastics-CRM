@@ -10,6 +10,8 @@ const price = z.string().regex(/^(?:0|[1-9][0-9]{0,11})(?:\.[0-9]{1,2})?$/)
   .transform(s => formatMoney(parseMoney(s)));
 export const productSchema = z.strictObject({ ...base,
   size: text(80).default(''),
+  // Left out, an existing product keeps the variant it has.
+  variant: z.enum(['PURE','RECYCLED']).nullable().optional().describe('Made from pure or recycled dana. Each is its own product, with its own stock, prices and cost. Fixed once stock has moved under it.'),
   sellingPrice: price.default('0.00'),
   costPrice: price.nullable().default(null),
   lowStockThreshold: z.number().int().min(0).max(2147483647).nullable().default(null),
@@ -33,6 +35,10 @@ export const listSchema = paginationSchema.extend({
   search:text(100).default(''), status:z.enum(['all','active','inactive']).default('active'),
   sort:z.enum(['name','updatedAt']).default('name'), direction:z.enum(['asc','desc']).default('asc'),
 });
+/// NONE finds products nobody has classified yet.
+export const variantFilter = z.enum(['PURE','RECYCLED','NONE']).optional();
+export const productListSchema = listSchema.extend({variant: variantFilter});
+export type ProductListQuery = z.output<typeof productListSchema>;
 export type ListQuery = z.output<typeof listSchema>;
 export type ProductInput = z.output<typeof productSchema>;
 export type PartyInput = z.output<typeof partySchema>;

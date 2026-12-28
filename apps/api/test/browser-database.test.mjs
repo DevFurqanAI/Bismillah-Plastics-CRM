@@ -10,12 +10,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { password, withLive } from './live-harness.mjs';
+import { actions, password, withLive } from './live-harness.mjs';
 
 const { BP_BROWSER: program, BP_API_DIR: api = process.cwd() } = process.env;
 const dist = join(api, '../web/dist'), site = 'http://127.0.0.1:4173';
@@ -57,7 +57,17 @@ async function openBrowser() {
   const child = spawn(program, ['--headless=new', '--remote-debugging-port=0', '--user-data-dir=' + profile,
     '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--window-size=1280,1000', 'about:blank'], { stdio: 'ignore' });
   const exited = once(child, 'exit');
-  const close = async () => { child.kill(); await exited; await sleep(300); rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); };
+  let quit;
+  // Asked to quit, Chrome ends its helper processes too. Killed, it leaves them
+  // holding the profile for a while, and Windows then refuses to delete it.
+  const close = async () => {
+    await Promise.race([quit?.().catch(() => {}), sleep(3000)]);
+    await Promise.race([exited, sleep(5000)]);
+    child.kill(); await exited;
+    for (let i = 0; ; i++) {
+      try { return rmSync(profile, { recursive: true, force: true }); } catch (error) { if (i === 40) throw error; await sleep(500); }
+    }
+  };
   try {
     const portFile = join(profile, 'DevToolsActivePort');
     for (let i = 0; !existsSync(portFile) || !readFileSync(portFile, 'utf8').includes('\n'); i++) { assert.ok(i < 150, 'browser did not start'); await sleep(100); }
@@ -71,6 +81,8 @@ async function openBrowser() {
       if (id) { const call = calls.get(id); calls.delete(id); if (error) call.reject(new Error(error.message)); else call.resolve(result); }
     });
     const cdp = (method, params = {}) => new Promise((resolve, reject) => { calls.set(++next, { resolve, reject }); socket.send(JSON.stringify({ id: next, method, params })); });
+    socket.addEventListener('close', () => { for (const call of calls.values()) call.reject(new Error('the browser is gone')); calls.clear(); });
+    quit = () => cdp('Browser.close');
     await cdp('Page.enable'); await cdp('Runtime.enable');
     const read = async code => (await cdp('Runtime.evaluate', { expression: code, returnByValue: true })).result.value;
     const text = () => read('document.body?.innerText ?? ""');
@@ -96,8 +108,37 @@ async function openBrowser() {
         await read(`${field}.select()`); await cdp('Input.insertText', { text: value });
         assert.equal(await read(`${field}.value`), value);
       },
+      /// Finds a record in a picker by typing, and takes the first answer.
+      pick: async (label, search, name = search, shown = name) => {
+        const field = `[...document.querySelectorAll('.record-picker')].find(l => l.innerText.startsWith(${JSON.stringify(label)}))?.querySelector('input')`;
+        await press(field, 'picker ' + label);
+        await cdp('Input.insertText', { text: search });
+        await press(`[...document.querySelectorAll('[role=option]')].find(o => o.innerText.startsWith(${JSON.stringify(name)}))`, 'choice ' + name);
+        await until(async () => await read(`${field}.value`) === shown, shown + ' chosen');
+      },
+      choose: async (label, value) => {
+        const found = await until(() => read(`(() => { const e = [...document.querySelectorAll('label')].find(l => l.innerText.startsWith(${JSON.stringify(label)}))?.querySelector('select'); if (!e) return false;
+          Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(e, ${JSON.stringify(value)}); e.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`), 'choice ' + label);
+        assert.ok(found);
+      },
+      has: label => read(`[...document.querySelectorAll('.record-picker, label')].some(e => e.innerText.startsWith(${JSON.stringify(label)}))`),
+      /// Kept only when BP_SHOTS names a folder, to be looked at by a person.
+      shot: async name => {
+        if (!process.env.BP_SHOTS) return;
+        await sleep(400);
+        writeFileSync(join(process.env.BP_SHOTS, name + '.png'), Buffer.from((await cdp('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true })).data, 'base64'));
+      },
       locked: () => read(`document.querySelector('form fieldset').disabled`) };
   } catch (error) { await close(); throw error; }
+}
+
+async function signIn(live, page, owner) {
+  await page.open('/');
+  await page.type('Email address', owner.email); await page.type('Password', password); await page.button('Sign in');
+  await page.sees('Verify your identity');
+  await live.db.appUser.updateMany({ data: { mfaLastStep: 0n } });
+  await page.type('Authenticator code', live.code(owner)); await page.button('Verify code');
+  await page.sees('Dashboard');
 }
 
 test('records created in a real browser are never duplicated', { skip: !program && 'set BP_BROWSER', timeout: 170000 }, () => withLive(async live => {
@@ -109,12 +150,7 @@ test('records created in a real browser are never duplicated', { skip: !program 
   const fill = async (kind, name) => { await page.open(`/${kind}/new`); await page.type('Name', name); if (kind === 'products') await page.type('Selling price', '125.50'); };
   try {
     page = await openBrowser();
-    await page.open('/');
-    await page.type('Email address', owner.email); await page.type('Password', password); await page.button('Sign in');
-    await page.sees('Verify your identity');
-    await live.db.appUser.updateMany({ data: { mfaLastStep: 0n } });
-    await page.type('Authenticator code', live.code(owner)); await page.button('Verify code');
-    await page.sees('Dashboard'); step('signed in');
+    await signIn(live, page, owner); step('signed in');
 
     for (const kind of ['customers', 'suppliers', 'products']) {
       const name = 'Once ' + kind; link.sent = [];
@@ -162,5 +198,48 @@ test('records created in a real browser are never duplicated', { skip: !program 
     await page.link('Edit record'); await page.type('City', 'Lahore'); await page.button('Save changes'); await page.sees('Changes saved.');
     assert.equal(await live.db.customer.count({ where: { city: 'Lahore' } }), 1); step('same name on purpose, and editing, still work');
     assert.deepEqual(page.errors, []);
-  } finally { await page?.close(); link.close(); }
+  } finally { try { await page?.close(); } finally { link.close(); } }
 }));
+
+test('materials are bought, recycled and made into separate pure and recycled cans in a real browser', { skip: !program && 'set BP_BROWSER', timeout: 170000 }, () => withLive(async live => {
+  const owner = await live.user('SUPER_ADMIN'), act = actions(live.as(await live.signIn(owner, 'native')));
+  const link = await openLink(live); let page;
+  const step = name => console.log('✔ browser: ' + name);
+  const pure = await act.material('PURE_DANA', { name: 'Lotte pure' }), market = await act.material('RECYCLED_DANA_PURCHASED', { name: 'Market dana' });
+  const own = await act.material('RECYCLED_DANA_INTERNAL', { name: 'Factory dana' }), scrap = await act.material('SCRAP', { name: 'Broken cans' }), blue = await act.material('COLOUR', { name: 'Blue' });
+  await act.materialOpening(scrap.id, '100'); await act.materialOpening(pure.id, '25'); await act.materialOpening(blue.id, '2');
+  const supplier = await act.supplier(), left = async m => Number((await live.db.material.findUnique({ where: { id: m.id } })).quantity);
+  try {
+    page = await openBrowser(); await signIn(live, page, owner);
+    await page.open('/products/new'); await page.type('Name', 'Water can'); await page.type('Size or capacity', '5L'); await page.type('Selling price', '120');
+    await page.choose('Made from', 'PURE'); await page.shot('product-form'); await page.button('Create record'); await page.sees('Record created.');
+    await page.link('Add the recycled version'); await page.sees('Made from'); await page.type('Selling price', '90'); await page.button('Create record'); await page.sees('Recycled dana'); await page.sees('Record created.');
+    const cans = await live.db.product.findMany({ where: { name: 'Water can' }, orderBy: { sellingPrice: 'asc' } });
+    assert.deepEqual(cans.map(can => [can.size, can.variant, Number(can.sellingPrice)]), [['5L', 'RECYCLED', 90], ['5L', 'PURE', 120]]); step('a pure and a recycled 5L can');
+
+    await page.open('/purchases/new'); await page.pick('Supplier', supplier.name); await page.pick('Material', 'recycled', 'Market dana');
+    await page.type('Quantity', '40.5'); await page.type('Rate per kg', '180'); await page.shot('purchase-form'); await page.button('Receive purchase'); await page.sees('Purchase bill saved.');
+    await page.sees('7,290.00'); await page.shot('purchase-bill'); assert.equal(await left(market), 40.5); step('dana bought on credit');
+
+    await page.open('/recycling/new'); await page.pick('Scrap used', 'Broken cans'); await page.type('Quantity of scrap', '30.25'); await page.pick('Recycled dana made', 'Factory dana');
+    await page.type('Quantity of dana made', '27.125'); await page.shot('recycling-form'); await page.button('Save recycling'); await page.sees('Recycling saved.');
+    assert.deepEqual([await left(scrap), await left(own)], [69.75, 27.125]); step('scrap recycled');
+
+    await page.open('/production/new'); await page.sees('Choose the product first.');
+    await page.pick('Finished product', 'recycled 5 l', 'Water can', 'Water can (Recycled)');
+    await until(page, 'Recycled dana, bought'); assert.equal(await page.has('Pure dana'), false, 'pure dana is not offered for a recycled can');
+    await page.type('Number of cans', '60'); await page.pick('Recycled dana, bought', 'Market dana'); await page.type('Estimated quantity of recycled dana, bought', '10.5');
+    await page.pick('Recycled dana, made here', 'Factory dana'); await page.type('Estimated quantity of recycled dana, made here', '7.125');
+    await page.pick('Colour', 'Blue'); await page.type('Estimated quantity of colour', '0.25'); await page.shot('production-form');
+    await page.button('Save production'); await page.sees('Production saved.'); await page.shot('production-entry');
+    assert.deepEqual([await left(market), await left(own), await left(blue), await left(pure)], [30, 20, 1.75, 25]); step('recycled cans from both sources');
+
+    await page.open('/finished-stock?variant=RECYCLED&search=5l'); await page.sees('Water can'); await page.sees('60'); await page.shot('inventory');
+    await page.open('/finished-stock?variant=PURE'); await page.sees('Water can'); assert.equal((await page.text()).includes('60'), false); step('stock is kept and filtered by variant');
+    for (const [path, words] of [['/materials', 'Factory dana'], ['/materials/report', 'Closing'], ['/materials/' + own.id, 'Factory dana'], ['/production', 'Water can'], ['/recycling', 'Broken cans'], ['/reports', 'Business breakdowns'], ['/profit-loss', 'Profit'], ['/', 'Dashboard']]) {
+      await page.open(path); await page.sees(words); await page.shot('page' + path.replace(own.id, 'one').replaceAll('/', '-'));
+    }
+    step('every new page opens'); assert.deepEqual(page.errors, []);
+  } finally { try { await page?.close(); } finally { link.close(); } }
+}));
+const until = (page, label) => page.until(() => page.has(label), label);

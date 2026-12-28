@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { discard, finish, openJournal, provesUnsaved, unconfirmed } from '../src/app/submissions.ts';
+import { discard, finish, keptOnDevice, openJournal, provesUnsaved, unconfirmed } from '../src/app/submissions.ts';
 import { createMaster } from '../src/features/masters/create-master.ts';
 import { resource } from '../src/features/erp/api.ts';
 import { BusinessError, onAccessStale } from '../src/features/masters/master-api.ts';
@@ -106,9 +106,20 @@ test('a browser without storage still retries the same request', async () => {
   try {
     answer(lost);
     await assert.rejects(pay('k'));
+    assert.equal(keptOnDevice(), false, 'the page must not promise to keep it');
+    const first = sent[0].body;
     answer(saved);
     await finish(unconfirmed()[0]);
+    assert.equal(sent[0].body, first);
     assert.equal(unconfirmed().length, 0);
+    // Storage that comes back is used again, for the older entry too.
+    answer(lost);
+    await assert.rejects(pay('k1'));
+    localStorage.setItem = setItem;
+    await assert.rejects(pay('k2'));
+    assert.equal(keptOnDevice(), true);
+    openJournal();openJournal('a');
+    assert.deepEqual(unconfirmed().map(item => item.requestId), ['k1','k2']);
   } finally {localStorage.setItem = setItem;}
 });
 test('an account with an administrator’s password loads without permissions', async () => {
@@ -169,5 +180,17 @@ test('returns and allocations are named in the list of unconfirmed entries', asy
     answer(lost);
     await assert.rejects(resource(path, 'POST', {requestId:'k', date:'2026-12-27'}));
     assert.equal(unconfirmed()[0].label, label);
+  }
+});
+test('a new account, employee or category is named in the list of unconfirmed entries', async () => {
+  for (const [register, label] of [['accounts','New account Till'], ['employees','New employee Till'], ['expense-categories','New expense category Till']]) {
+    fresh();
+    answer(lost);
+    await assert.rejects(resource('/erp/registers/'+register, 'POST', {requestId:'k', name:'Till'}));
+    assert.equal(unconfirmed()[0].label, label);
+    const first = sent[0].body;
+    answer(saved);
+    await finish(unconfirmed()[0]);
+    assert.equal(sent[0].body, first);
   }
 });

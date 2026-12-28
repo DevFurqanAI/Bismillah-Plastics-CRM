@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { PrismaClient } from '../generated/prisma/client.js';
 import { assertNewPassword, hashPassword } from './password.js';
+import { lockPosting } from '../erp/posting.js';
 
 const identitySchema = z.strictObject({
   email: z.string().trim().toLowerCase().max(254).pipe(z.email()),
@@ -9,6 +10,10 @@ const identitySchema = z.strictObject({
 
 export class BootstrapClosedError extends Error {
   constructor() { super('Initial administrator setup is closed because a user already exists.'); }
+}
+
+export class RecoveryTargetError extends Error {
+  constructor() { super('No active Super Admin has that email. Nothing was changed.'); }
 }
 
 export function parseInitialIdentity(email: string, displayName: string) {
@@ -43,6 +48,29 @@ export function remoteBootstrapTarget(url: string): string {
     throw new Error('This command requires a PostgreSQL database in the public schema.');
   }
   return parsed.hostname;
+}
+
+/// Lets a Super Admin whom nobody else can help back in. No HTTP route calls
+/// it: whoever runs it already holds the database's own credentials.
+///
+/// The password it sets opens only the change-password step, and a new
+/// authenticator has to be enrolled, so neither old factor stays usable.
+export async function recoverSuperAdmin(client: PrismaClient, input: { email: string; password: string }) {
+  assertNewPassword(input.password);
+  const email = input.email.trim().toLowerCase();
+  const passwordHash = await hashPassword(input.password);
+  return client.$transaction(async tx => {
+    await lockPosting(tx);
+    const { count } = await tx.appUser.updateMany({ where: { email, role: 'SUPER_ADMIN', isActive: true },
+      data: { passwordHash, mustChangePassword: true, mfaSecret: null, mfaLastStep: null } });
+    if (count !== 1) throw new RecoveryTargetError();
+    const { id } = await tx.appUser.findUniqueOrThrow({ where: { email }, select: { id: true } });
+    await tx.recoveryCode.deleteMany({ where: { userId: id } });
+    await tx.authSession.deleteMany({ where: { userId: id } });
+    await tx.mfaChallenge.deleteMany({ where: { userId: id } });
+    await tx.businessAudit.create({ data: { actorId: id, subjectId: id, action: 'USER_RECOVERED_OFFLINE' } });
+    return { id };
+  }, { maxWait: 5000, timeout: 15000 });
 }
 
 // Local bootstrap only: no HTTP route calls this service. Refuse if ANY account exists.

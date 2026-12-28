@@ -42,11 +42,12 @@ const hasSessionCookie = (req: IncomingMessage): boolean =>
 /// browser session cookie is a browser request whatever it says, because the
 /// cookie is the ambient credential the CSRF check exists to protect.
 export const isNativeClient = (req: IncomingMessage): boolean => req.headers['x-bp-client'] === 'native' && !hasSessionCookie(req);
-/// Whether the caller declares that it understands records introduced in 1.2:
-/// returns, refunds, allocations and inventory loss. Released phone apps, and
-/// browser tabs left open across the upgrade, do not send this.
-export const understandsSettlement = (req: IncomingMessage): boolean =>
-  String(req.headers['x-bp-features'] ?? '').split(',').some(value => value.trim() === 'settlement');
+/// What the caller declares that it understands. `settlement`: returns, refunds,
+/// allocations and inventory loss. `materials`: bills, production and stock of
+/// materials. Released phone apps, and browser tabs left open across an
+/// upgrade, do not name what came after them.
+export const featuresOf = (req: IncomingMessage): Set<string> =>
+  new Set(String(req.headers['x-bp-features'] ?? '').split(',').map(value => value.trim()));
 export function readBearerToken(req: IncomingMessage): string | undefined {
   const header = req.headers.authorization;
   if (typeof header !== 'string' || !header.startsWith('Bearer ')) return undefined;

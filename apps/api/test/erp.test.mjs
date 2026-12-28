@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {totals} from '../dist/erp/posting.js';
+import {costOf,formatQuantity,parseQuantity} from '../dist/common/utils/quantity.js';
 import {transactionSchema,postingSchema,reversalSchema,accountSchema,employeeSchema,categorySchema} from '../dist/erp/erp.schemas.js';
 import {businessDateAt} from '../dist/common/utils/business-date.js';
 import {hasPermissions} from '../dist/auth/access-policy.js';
@@ -9,9 +10,9 @@ import {createApp} from '../dist/app.js';
 const supplierId=randomUUID(),customerId=randomUUID(),productId=randomUUID(),accountId=randomUUID(),requestId=randomUUID(),date=businessDateAt(new Date());
 
 test('totals() computes exact amounts and rejects impossible discounts or non-positive totals',()=>{
- assert.deepEqual(totals([{quantity:3,rate:'5.21'}],'2.10','1.00'),{subtotal:'15.63',discount:'2.10',charges:'1.00',amount:'14.53'});
- assert.throws(()=>totals([{quantity:1,rate:'1.00'}],'2.00','0'));
- assert.throws(()=>totals([{quantity:1,rate:'1.00'}],'1.00','0'));
+ assert.deepEqual(totals([1563n],'2.10','1.00'),{subtotal:'15.63',discount:'2.10',charges:'1.00',amount:'14.53'});
+ assert.throws(()=>totals([100n],'2.00','0'));
+ assert.throws(()=>totals([100n],'1.00','0'));
 });
 
 test('transaction schema rejects duplicate products, draft payments and mismatched payment selection',()=>{
@@ -27,6 +28,21 @@ test('transaction schema rejects duplicate products, draft payments and mismatch
  assert.equal(transactionSchema.safeParse({...transfer,destinationId:randomUUID()}).success,true);
  const payment={kind:'CUSTOMER_PAYMENT',requestId,date,notes:'',reference:'',customerId,accountId,amount:'0'};
  assert.equal(transactionSchema.safeParse(payment).success,false);
+});
+
+test('a purchase line is a material or a service, and quantities keep three exact decimals',()=>{
+ const materialId=productId,categoryId=supplierId;
+ const bill=lines=>transactionSchema.safeParse({kind:'PURCHASE',requestId,date,supplierId,lines});
+ const material={materialId,quantity:'12.5',rate:'1.00'};
+ assert.equal(bill([material]).data.lines[0].quantity,'12.500');
+ assert.equal(bill([material,{categoryId,description:'Freight',amount:'10'}]).success,true);
+ assert.equal(bill([{categoryId,description:'a',amount:'1'},{categoryId,description:'b',amount:'2'}]).success,true);
+ for(const quantity of ['0','0.000','-1','1.0001','1e3','01',5,''])assert.equal(bill([{...material,quantity}]).success,false,String(quantity));
+ assert.equal(bill([material,material]).success,false,'one line for each material');
+ assert.equal(bill([{...material,categoryId,description:'x',amount:'1'}]).success,false);
+ assert.equal(bill([{categoryId,description:' ',amount:'1'}]).success,false);
+ assert.deepEqual([parseQuantity('0.001'),formatQuantity(-1n),formatQuantity(parseQuantity('99999999999.999'))],[1n,'-0.001','99999999999.999']);
+ assert.deepEqual([costOf(12345n,1050n),costOf(1n,100n),costOf(5n,100n)],[12962n,0n,1n],'12.345 at 10.50 is 129.6225; halves round up');
 });
 
 test('posting, reversal and register schemas validate required fields and positive amounts',()=>{

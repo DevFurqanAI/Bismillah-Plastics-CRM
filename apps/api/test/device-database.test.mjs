@@ -2,21 +2,22 @@
 // Skipped unless BP_DEVICE names one. Build the app first:
 //
 //   cd apps/mobile
-//   flutter build apk --debug --target integration_test/device_test.dart --dart-define=API_BASE_URL=http://127.0.0.1:4010/api/v1
+//   flutter build apk --debug -P deviceTest=true --target integration_test/device_test.dart --dart-define=API_BASE_URL=http://127.0.0.1:4010/api/v1
 //   $env:BP_DEVICE = 'emulator-5554'; npm run test:db:isolated -w @bp/api -- device
 //
-// It replaces the installed debug app and clears that app's data, so use a
-// device that holds nothing else of ours.
+// With that setting it is an app of its own, removed again at the end. The CRM
+// app already on the device, and its data, are not touched.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { password, withLive } from './live-harness.mjs';
 import { expected, play } from './acceptance.mjs';
 
 const { BP_DEVICE: device, BP_API_DIR: api = process.cwd(), ADB = 'adb' } = process.env;
-const app = 'com.bismillahplastics.crm';
+const app = 'com.bismillahplastics.crm.devicetest';
 const adb = (...args) => {
   const result = spawnSync(ADB, ['-s', device, ...args], { encoding: 'utf8', maxBuffer: 1e8 });
   assert.equal(result.status, 0, args[0] + ': ' + result.stdout + result.stderr);
@@ -50,6 +51,16 @@ test('a working day on a real Android system', { skip: !device && 'set BP_DEVICE
         }
         adb('shell', 'input', 'keyevent', '4');
       }
+      if (what === 'share') {
+        // Whether Android's own share sheet came up, then puts it away.
+        // Focus, not only being on top: a Back pressed too early goes to the app.
+        const open = () => /mCurrentFocus=.*(Chooser|Resolver)Activity/.test(adb('shell', 'dumpsys', 'window'));
+        for (let i = 0; i < 50 && !open(); i++) await new Promise(resolve => setTimeout(resolve, 200));
+        const shown = open();
+        if (shown) adb('shell', 'input', 'keyevent', '4');
+        for (let i = 0; i < 50 && open(); i++) await new Promise(resolve => setTimeout(resolve, 200));
+        return response.end(!shown ? 'missing' : open() ? 'stuck' : 'shown');
+      }
       if (what === 'done') finish(decodeURIComponent(detail));
       if (what === 'code') await live.db.appUser.updateMany({ where: { id: owner.id }, data: { mfaLastStep: 0n } });
       return response.end({ email: owner.email, password, code: what === 'code' ? live.code(owner) : '' }[what] ?? 'ok');
@@ -64,13 +75,14 @@ test('a working day on a real Android system', { skip: !device && 'set BP_DEVICE
   });
   await new Promise(resolve => link.listen(4010, '127.0.0.1', resolve));
   try {
-    adb('install', '-r', join(api, '../mobile/build/app/outputs/flutter-apk/app-debug.apk'));
-    adb('shell', 'pm', 'clear', app);
+    const built = JSON.parse(readFileSync(join(api, '../mobile/build/app/outputs/apk/debug/output-metadata.json'), 'utf8'));
+    assert.equal(built.applicationId, app, 'build it with -P deviceTest=true, or it would replace the real app');
+    adb('install', '-r', '--user', '0', join(api, '../mobile/build/app/outputs/flutter-apk/app-debug.apk'));
+    adb('shell', 'pm', 'clear', '--user', '0', app);
     adb('reverse', 'tcp:4010', 'tcp:4010');
-    adb('logcat', '-c');
-    adb('shell', 'am', 'start', '-n', app + '/.MainActivity');
+    adb('shell', 'am', 'start', '-n', app + '/com.bismillahplastics.crm.MainActivity');
     const result = await Promise.race([done, new Promise(resolve => setTimeout(resolve, 480000, 'timed out').unref())]);
-    const log = adb('logcat', '-d');
+    const log = adb('logcat', '-d', '--pid=' + adb('shell', 'pidof', app).trim());
     if (result !== 'passed') console.log(log.split('\n').filter(line => / I flutter/.test(line)).slice(-60).join('\n'));
     assert.equal(result, 'passed');
     assert.deepEqual(lost, [['/api/v1/erp/transactions', 201], ['/api/v1/customers', 201]], 'recorded without the phone hearing of it');
@@ -81,11 +93,13 @@ test('a working day on a real Android system', { skip: !device && 'set BP_DEVICE
     const stored = adb('shell', 'run-as', app, 'sh', '-c', "'cat shared_prefs/*.xml 2>/dev/null; true'");
     for (const secret of [password, owner.email, 'Electricity', 'Ravi']) assert.ok(!stored.includes(secret), 'preferences contain ' + secret);
 
+    assert.equal((await web('/finished-stock?search=Water')).data[0].stock.quantity, expected.stock['Water can 19L'] + 10);
     const { data } = await web('/erp/reports/summary');
     for (const [name, figure] of Object.entries(expected.financial)) assert.equal(Number(data.financial[name]), figure, name);
     for (const [name, figure] of Object.entries(expected.positions)) assert.equal(Number(data.positions[name]), figure, name);
   } finally {
     link.closeAllConnections(); link.close();
     spawnSync(ADB, ['-s', device, 'reverse', '--remove', 'tcp:4010']);
+    spawnSync(ADB, ['-s', device, 'uninstall', app]);
   }
 }));

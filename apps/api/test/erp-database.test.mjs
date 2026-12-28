@@ -35,7 +35,7 @@ test('ERP posting integrates drafts, exact totals, stock, ledgers, accounts, rep
     app = await createApp();
     await app.listen(0,'127.0.0.1');
     const base = await app.getUrl()+'/api/v1';
-    const headers = {Origin:'http://127.0.0.1:5173','X-BP-Request':'1','Content-Type':'application/json'};
+    const headers = {Origin:'http://127.0.0.1:5173','X-BP-Request':'1','X-BP-Features':'settlement,materials','Content-Type':'application/json'};
     async function login(user) {
       const login = await fetch(base+'/auth/login',{method:'POST',headers,body:JSON.stringify({email:user.email,password})});
       const {result,key,step} = await completeMfa(base+'/auth',headers,login);
@@ -69,7 +69,7 @@ test('ERP posting integrates drafts, exact totals, stock, ledgers, accounts, rep
     assert.equal(accountGet.data.name,renamedCash.data.name);
     const customer=tracked.customer=await post('/customers',{name:names('Customer')});
     const supplier=tracked.supplier=await post('/suppliers',{name:names('Supplier')});
-    const product=tracked.product=await post('/products',{name:names('Product'),sellingPrice:'12.01',costPrice:'3.20',lowStockThreshold:5});
+    const product=tracked.product=await post('/products',{name:names('Product'),variant:'PURE',sellingPrice:'12.01',costPrice:'3.20',lowStockThreshold:5});
     const employee=tracked.employee=await post('/erp/registers/employees',{name:names('Worker'),joiningDate:date});
     const category=tracked.category=await post('/erp/registers/expense-categories',{name:names('Electricity')});
     const stock=async()=> (await db.finishedStock.findUnique({where:{productId:product.id}}))?.quantity??0;
@@ -83,18 +83,22 @@ test('ERP posting integrates drafts, exact totals, stock, ledgers, accounts, rep
     assert.equal('passwordHash' in users.data[0],false);
     assert.equal('mfaSecret' in users.data[0],false);
 
+    const dana=await post('/materials',{requestId:randomUUID(),name:names('Dana'),classification:'PURE_DANA',unit:'KG'});
+    const danaStock=async()=>Number((await call('/materials/'+dana.id)).data.quantity);
+    await post('/finished-stock/opening',{requestId:randomUUID(),productId:product.id,quantity:10,date});
+    await post('/materials/opening',{requestId:randomUUID(),materialId:dana.id,quantity:'1.5',date});
     const purchase=await post(transactions,entry('PURCHASE',{draft:true,supplierId:supplier.id,
-      lines:[{productId:product.id,quantity:10,rate:'5.21'}],discount:'2.10',charges:'1.00'}));
+      lines:[{materialId:dana.id,quantity:'10',rate:'5.21'}],discount:'2.10',charges:'1.00'}));
     assert.equal(purchase.state,'DRAFT');
     assert.equal(purchase.amount,'51');
     await balance(supplierLedger,0);
-    assert.equal(await stock(),0);
+    assert.deepEqual([await stock(),await danaStock()],[10,1.5]);
     const receive={requestId:randomUUID(),paid:'11',accountId:cash.id};
     const first=await post(transactions+'/'+purchase.id+'/receive',receive);
     assert.equal(first.state,'POSTED');
     assert.equal((await post(transactions+'/'+purchase.id+'/receive',receive)).id,first.id);
     assert.equal(first.payments.length,1);
-    assert.equal(await stock(),10);
+    assert.deepEqual([await stock(),await danaStock()],[10,11.5],'bought dana is not finished stock');
     await balance(supplierLedger,40);
     await balance(account(cash.id),89);
     const supplierBalances=await call('/erp/reports/breakdown?group=supplier-balances&search='+tag);
@@ -134,11 +138,11 @@ test('ERP posting integrates drafts, exact totals, stock, ledgers, accounts, rep
     await post(transactions,entry('WITHDRAWAL',{amount:'84',accountId:cash.id}),409);
     await balance(account(cash.id),83.75);
     await post(transactions,entry('DAMAGE',{quantity:7,productId:product.id,notes:'Damage'}),409);
-    await post(transactions,entry('PRODUCTION',{quantity:2,productId:product.id,employeeId:employee.id}));
-    assert.equal(await stock(),8);
+    await post(transactions,entry('PRODUCTION',{quantity:2,productId:product.id,employeeId:employee.id,materials:[{materialId:dana.id,quantity:'1.5'}]}));
+    assert.deepEqual([await stock(),await danaStock()],[8,10]);
 
     const overview=(await call('/erp/reports/summary?from='+date+'&to='+date)).data;
-    assert.deepEqual(overview.financial,{sales:'49.00',returns:'0',discounts:'2.04',purchases:'51.00',expenses:'2.25',cogs:'12.80',gross:'36.20',net:'33.95',inventoryLoss:'0',inventoryLossKnown:'0',uncostedLosses:0});
+    assert.deepEqual(overview.financial,{sales:'49.00',returns:'0',discounts:'2.04',purchases:'51.00',expenses:'2.25',billedExpenses:'0',cogs:'12.80',gross:'36.20',net:'33.95',inventoryLoss:'0',inventoryLossKnown:'0',uncostedLosses:0});
     const grouped=await call('/erp/reports/breakdown?group=product-production');
     assert.equal(grouped.data[0].amount,'2');
     const employeeProduction=await call('/erp/reports/breakdown?group=employee-production&search='+tag);
@@ -169,7 +173,7 @@ test('ERP posting integrates drafts, exact totals, stock, ledgers, accounts, rep
     await post(transactions+'/'+expense.id+'/reverse',action());
     await post(transactions+'/'+first.payments[0].id+'/reverse',action());
     await post(transactions+'/'+purchase.id+'/reverse',action());
-    assert.equal(await stock(),2);
+    assert.deepEqual([await stock(),await danaStock()],[12,0]);
     await balance(supplierLedger,0);
     await balance(customerLedger,-45);
     await balance(account(cash.id),88);
@@ -266,6 +270,10 @@ test('ERP posting integrates drafts, exact totals, stock, ledgers, accounts, rep
       await db.saleLine.deleteMany({where:{invoiceId:{in:ids}}});
       await db.saleInvoice.deleteMany({where:{id:{in:ids}}});
       await db.businessLine.deleteMany({where:{transactionId:{in:billIds}}});
+      await db.supplyLine.deleteMany({where:{transactionId:{in:billIds}}});
+      const materials=(await db.materialMovement.findMany({where:actors,select:{materialId:true}})).map(row=>row.materialId);
+      await db.materialMovement.deleteMany({where:actors});
+      await db.material.deleteMany({where:{id:{in:materials}}});
       for(const rows of [bills.filter(row=>row.reversesId),bills.filter(row=>!row.reversesId&&row.billId),bills]){
         await db.businessTransaction.deleteMany({where:{id:{in:rows.map(row=>row.id)}}});
       }

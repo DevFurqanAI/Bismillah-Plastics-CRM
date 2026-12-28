@@ -137,7 +137,7 @@ kbd{padding:1px 5px;border:1px solid var(--line);border-radius:5px;color:var(--m
 .card{min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:var(--card-radius);box-shadow:var(--shadow-card)}
 .ui-panel{padding:clamp(13px,2vw,22px);margin:12px 0}
 .ui-panel>h2{margin-bottom:12px}
-.ui-field{display:grid;gap:5px;min-width:0;color:var(--ink);font-size:.9rem;font-weight:630}
+.ui-field{display:grid;align-content:start;gap:5px;min-width:0;color:var(--ink);font-size:.9rem;font-weight:630}
 .ui-field :is(input,select,textarea),.table-pagination select,.login-form input:not([type=checkbox]){
   min-width:0;min-height:40px;width:100%;padding:8px 10px;border:1px solid var(--line-strong);border-radius:var(--radius);
   color:var(--ink);background:var(--surface);font-weight:450;

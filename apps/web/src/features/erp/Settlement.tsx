@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Button, ConfirmDialog, Field, Notice, Panel } from '../../components/ui';
 import { ActionLink } from '../../app/record-navigation';
 import { cents, decimal, quantity, todayKarachi } from '../sales/sales-model';
+import { amount, amountText, measure, positiveAmount, unitLabels, type Unit } from '../materials/material-model';
 import { page, resource, type Allocation, type Child, type OpenItems, type OpenItem, type ReturnQuote, type Transaction } from './api';
 import { apiQuery } from '../../app/query-contract';
 import { DateField, Notes, Pager, Picker, Result, SaveStatus, Table, isoDay, kindPrefix, labelKind, money, useLoad, useSave } from './shared';
@@ -124,12 +125,17 @@ export function ChildTable({title,rows,prefix}: {title:string;rows:Child[];prefi
   ]}/></Panel>:null;
 }
 
-type Returnable = {id:string;productName:string;quantity:number;returned:number;rate:string;cansPerBundle?:number|null};
+/// `unit` is set for materials, whose quantities are exact decimal strings.
+type Returnable = {id:string;productName:string;quantity:number|string;returned:number|string;rate:string;unit?:Unit|null;cansPerBundle?:number|null};
+/// In thousandths, so that whole products and weighed materials compare alike.
+const leftOf=(line:Returnable)=>amount(String(line.quantity))-amount(String(line.returned));
+const entered=(line:Returnable,text:string)=>line.unit?positiveAmount(text,line.unit):BigInt(quantity(text))*1000n;
+const sent=(line:Returnable,value:bigint)=>line.unit?amountText(value):Number(value/1000n);
 /// Takes back part of a document. The server prices the return, so what is
 /// shown here is what will be posted.
 export function ReturnForm({purchase,path,lines,done}: {purchase:boolean;path:string;lines:Returnable[];done:(result:Transaction)=>void}) {
   const [open,setOpen]=useState(false);
-  return open?<ReturnFields purchase={purchase} path={path} lines={lines.filter(line=>!line.cansPerBundle&&line.returned<line.quantity)} close={()=>setOpen(false)} done={done}/>
+  return open?<ReturnFields purchase={purchase} path={path} lines={lines.filter(line=>!line.cansPerBundle&&leftOf(line)>0n)} close={()=>setOpen(false)} done={done}/>
     :<Panel><Button variant="secondary" onClick={()=>setOpen(true)}>{purchase?'Return goods to supplier':'Return goods from customer'}</Button></Panel>;
 }
 function ReturnFields({purchase,path,lines,close,done}: {purchase:boolean;path:string;lines:Returnable[];close:()=>void;done:(result:Transaction)=>void}) {
@@ -138,12 +144,12 @@ function ReturnFields({purchase,path,lines,close,done}: {purchase:boolean;path:s
   const [refund,setRefund]=useState(''),[account,setAccount]=useState('');
   const state=useSave(body=>resource<Transaction>(path+'/returns','POST',body),done,true,'Return posted.');
   function selection() {
-    const rows=lines.filter(line=>counts[line.id]?.trim()).map(line=>({line,quantity:quantity(counts[line.id].trim())}));
-    for(const {line,quantity} of rows)if(quantity>line.quantity-line.returned)throw new Error('Only '+(line.quantity-line.returned)+' of '+line.productName+' can still be returned.');
+    const rows=lines.filter(line=>counts[line.id]?.trim()).map(line=>({line,quantity:entered(line,counts[line.id].trim())}));
+    for(const {line,quantity} of rows)if(quantity>leftOf(line))throw new Error('Only '+measure(amountText(leftOf(line)),line.unit)+' of '+line.productName+' can still be returned.');
     return rows;
   }
   let wanted='';
-  try {wanted=JSON.stringify(selection().map(({line,quantity})=>({lineId:line.id,quantity})));} catch {wanted='';}
+  try {wanted=JSON.stringify(selection().map(({line,quantity})=>({lineId:line.id,quantity:sent(line,quantity)})));} catch {wanted='';}
   const [quote,setQuote]=useState<{key:string;value?:ReturnQuote;failed?:boolean}>();
   useEffect(()=>{
     if(!wanted||wanted==='[]')return;
@@ -156,24 +162,24 @@ function ReturnFields({purchase,path,lines,close,done}: {purchase:boolean;path:s
   const party=purchase?'supplier':'customer';
   function build() {
     const rows=selection();
-    if(!rows.length)throw new Error('Enter a quantity beside at least one product.');
-    const amount=cents(refund.trim()||'0');
-    if(amount>0n&&!account)throw new Error('Choose the account for the refund.');
-    if(value&&amount>cents(value.excess))throw new Error('At most '+money(value.excess)+' of this return can be refunded.');
-    return {requestId:crypto.randomUUID(),date,notes,reference,refund:decimal(amount),...(amount>0n?{accountId:account}:{}),
+    if(!rows.length)throw new Error('Enter a quantity beside at least one item.');
+    const back=cents(refund.trim()||'0');
+    if(back>0n&&!account)throw new Error('Choose the account for the refund.');
+    if(value&&back>cents(value.excess))throw new Error('At most '+money(value.excess)+' of this return can be refunded.');
+    return {requestId:crypto.randomUUID(),date,notes,reference,refund:decimal(back),...(back>0n?{accountId:account}:{}),
       lines:rows.map(({line,quantity:count})=>{
         const broken=damaged[line.id]?.trim();
-        if(broken&&broken!=='0'&&quantity(broken)>count)throw new Error('More of '+line.productName+' is marked damaged than returned.');
-        return {lineId:line.id,quantity:count,...(purchase?{}:{damagedQuantity:broken&&broken!=='0'?quantity(broken):0})};
+        if(broken&&broken!=='0'&&entered(line,broken)>count)throw new Error('More of '+line.productName+' is marked damaged than returned.');
+        return {lineId:line.id,quantity:sent(line,count),...(purchase?{}:{damagedQuantity:broken&&broken!=='0'?quantity(broken):0})};
       })};
   }
   const field=(label:string,line:Returnable,values:Record<string,string>,set:(next:Record<string,string>)=>void)=>
-    <input aria-label={label+' '+line.productName} inputMode="numeric" value={values[line.id]??''} onChange={e=>set({...values,[line.id]:e.target.value})}/>;
+    <input aria-label={label+' '+line.productName+(line.unit?' in '+unitLabels[line.unit]:'')} inputMode={line.unit?'decimal':'numeric'} value={values[line.id]??''} onChange={e=>set({...values,[line.id]:e.target.value})}/>;
   return <Panel title={purchase?'Return goods to supplier':'Return goods from customer'}>
     <form data-unsaved={Object.values(counts).some(Boolean)||notes!==''||undefined} onSubmit={e=>{e.preventDefault();void state.save(build);}}>
       <fieldset disabled={state.locked}>
         <Table rows={lines} columns={[
-          {key:'product',label:'Product',render:r=>r.productName},{key:'left',label:'Can be returned',render:r=>r.quantity-r.returned},
+          {key:'product',label:purchase?'Item':'Product',render:r=>r.productName},{key:'left',label:'Can be returned',render:r=>measure(amountText(leftOf(r)),r.unit)},
           {key:'rate',label:'Unit rate',render:r=>money(r.rate)},{key:'quantity',label:'Return quantity',render:r=>field('Return quantity of',r,counts,setCounts)},
           ...(purchase?[]:[{key:'damaged',label:'Of these, damaged',render:(r:Returnable)=>field('Damaged quantity of',r,damaged,setDamaged)}]),
         ]}/>

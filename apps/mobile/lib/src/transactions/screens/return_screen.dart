@@ -15,6 +15,7 @@ import '../../common/widgets/line_editor.dart';
 import '../../common/widgets/record_picker.dart';
 import '../../common/widgets/submission_ui.dart';
 import '../../common/widgets/unsaved_changes.dart';
+import '../../materials/material_models.dart';
 import '../../registers/register_models.dart';
 import '../settlement.dart';
 
@@ -60,11 +61,12 @@ class _ReturnScreenState extends ConsumerState<ReturnScreen> {
   /// Stamps each quote, so a slow reply never prices newer quantities.
   int _asked = 0;
 
-  int _number(TextEditingController? field) =>
-      int.tryParse(field?.text ?? '') ?? 0;
-  Map<String, int> get _wanted => {
+  Decimal _number(TextEditingController? field) =>
+      Money.typed(field?.text ?? '');
+  Map<String, Decimal> get _wanted => {
     for (final line in widget.lines)
-      if (_number(_count[line.id]) > 0) line.id: _number(_count[line.id]),
+      if (_number(_count[line.id]) > Decimal.zero)
+        line.id: _number(_count[line.id]),
   };
   Decimal get _excess => _quote?.excess ?? Decimal.zero;
   Decimal get _refunding =>
@@ -93,16 +95,23 @@ class _ReturnScreenState extends ConsumerState<ReturnScreen> {
     });
     final wanted = _wanted;
     if (wanted.isEmpty ||
-        widget.lines.any((line) => (wanted[line.id] ?? 0) > line.left)) {
+        widget.lines.any(
+          (line) => (wanted[line.id] ?? Decimal.zero) > line.left,
+        )) {
       return;
     }
     _wait = Timer(const Duration(milliseconds: 300), () async {
       ReturnQuote? quote;
       Object? failure;
       try {
-        quote = await ref
-            .read(settlementRepositoryProvider)
-            .quote(widget.path, wanted);
+        quote = await ref.read(settlementRepositoryProvider).quote(
+          widget.path,
+          {
+            for (final line in widget.lines)
+              if (wanted[line.id] case final quantity?)
+                line.id: line.send(quantity),
+          },
+        );
       } on Object catch (error) {
         failure = error;
       }
@@ -116,12 +125,12 @@ class _ReturnScreenState extends ConsumerState<ReturnScreen> {
 
   String? _problem() {
     final wanted = _wanted;
-    if (wanted.isEmpty) return 'Enter a quantity beside at least one product.';
+    if (wanted.isEmpty) return 'Enter a quantity beside at least one item.';
     for (final line in widget.lines) {
-      if ((wanted[line.id] ?? 0) > line.left) {
-        return 'Only ${line.left} of ${line.name} can still be returned.';
+      if ((wanted[line.id] ?? Decimal.zero) > line.left) {
+        return 'Only ${measure(line.left, line.unit)} of ${line.name} can still be returned.';
       }
-      if (_number(_damaged[line.id]) > (wanted[line.id] ?? 0)) {
+      if (_number(_damaged[line.id]) > (wanted[line.id] ?? Decimal.zero)) {
         return 'More of ${line.name} is marked damaged than returned.';
       }
     }
@@ -153,12 +162,14 @@ class _ReturnScreenState extends ConsumerState<ReturnScreen> {
         'refund': Money.toRequest(_refunding),
         if (_refunding > Decimal.zero) 'accountId': _account!.id,
         'lines': [
-          for (final MapEntry(:key, :value) in _wanted.entries)
-            {
-              'lineId': key,
-              'quantity': value,
-              if (!widget.purchase) 'damagedQuantity': _number(_damaged[key]),
-            },
+          for (final line in widget.lines)
+            if (_wanted[line.id] case final quantity?)
+              {
+                'lineId': line.id,
+                'quantity': line.send(quantity),
+                if (!widget.purchase)
+                  'damagedQuantity': line.send(_number(_damaged[line.id])),
+              },
         ],
       },
       label: 'Return against ${widget.reference}',
@@ -176,13 +187,16 @@ class _ReturnScreenState extends ConsumerState<ReturnScreen> {
     String label,
     TextEditingController controller,
     VoidCallback changed, {
+    MaterialUnit? unit,
     String? error,
   }) => TextField(
     key: ValueKey(key),
     controller: controller,
     enabled: !_busy,
-    keyboardType: TextInputType.number,
-    inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'^\d{0,7}'))],
+    keyboardType: TextInputType.numberWithOptions(decimal: unit != null),
+    inputFormatters: [
+      unit?.input ?? FilteringTextInputFormatter.allow(RegExp(r'^\d{0,7}')),
+    ],
     decoration: InputDecoration(
       labelText: label,
       border: const OutlineInputBorder(),
@@ -220,8 +234,9 @@ class _ReturnScreenState extends ConsumerState<ReturnScreen> {
                       style: const TextStyle(fontWeight: FontWeight.w500),
                     ),
                     Text(
-                      '${line.left} can be returned · '
-                      '${Money.formatPlain(line.rate)} each',
+                      '${measure(line.left, line.unit)} can be returned · '
+                      '${Money.formatPlain(line.rate)} '
+                      '${line.unit == null ? 'each' : 'per ${line.unit!.one}'}',
                       style: theme.textTheme.bodySmall,
                     ),
                     const SizedBox(height: 8),
@@ -230,9 +245,12 @@ class _ReturnScreenState extends ConsumerState<ReturnScreen> {
                         Expanded(
                           child: _numberField(
                             'return-${line.id}',
-                            'Return',
+                            line.unit == null
+                                ? 'Return'
+                                : 'Return (${line.unit!.label})',
                             _count[line.id]!,
                             _reprice,
+                            unit: line.unit,
                             error: _number(_count[line.id]) > line.left
                                 ? 'Too many'
                                 : null,

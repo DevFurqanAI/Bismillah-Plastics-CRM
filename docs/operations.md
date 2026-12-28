@@ -41,6 +41,13 @@ Give the running API a database user that can read and write rows but not change
 6. Only then use allocations, returns, refunds, opening credits or damage. The first one closes the CRM to older phone apps, see below.
 7. Compare the dashboard's cash, bank, receivable, payable and stock with the figures noted before step 1.
 
+### Materials and manufacturing
+
+1. Decide between a clean start and keeping the data (`docs/manufacturing.md`).
+2. Finish or cancel purchase drafts before the upgrade. Afterwards a draft with products can only be cancelled.
+3. Migrate, then API, web and phones as above. The migrations add tables and one empty column; no row changes.
+4. Set "Made from" on every product that will be produced, add the materials and enter their opening stock.
+
 ## Older apps and open browser tabs
 
 Versions before 1.2 work out what an invoice owes as total less receipts and have no line for inventory loss. Once an allocation, a return,
@@ -53,7 +60,9 @@ not remove the old one from other phones. So the API decides:
 | Browser tab open since before the upgrade | Works as before | "Couldn't load this view" until the page is reloaded |
 | Phone app and web 1.2 | Everything | Everything |
 
-There is no version number to maintain. Clients say what they understand with the header `X-BP-Features: settlement`, and the rule is in
+The same happens to every build without materials, 1.2 builds from before them included, as soon as the first material is added.
+
+There is no version number to maintain. Clients say what they understand with the header `X-BP-Features: settlement,materials`, and the rule is in
 `requireCurrentApp` in `apps/api/src/auth/auth.service.ts`. The lowest phone version for continued use is therefore 1.2.0. If a phone
 holds an unconfirmed entry from 1.1, finish it before updating: that version kept it only while it was open.
 
@@ -96,7 +105,8 @@ Migrations only go forward; there is no script to undo them. What is possible de
 SELECT (SELECT count(*) FROM payment_allocations) AS allocations,
   (SELECT count(*) FROM business_transactions WHERE kind IN ('SALE_RETURN','PURCHASE_RETURN','CUSTOMER_REFUND','SUPPLIER_REFUND',
     'CUSTOMER_OPENING_CREDIT','SUPPLIER_OPENING_ADVANCE','ACCOUNT_OPENING_CORRECTION')) AS new_records,
-  (SELECT count(*) FROM cost_corrections) AS cost_corrections;
+  (SELECT count(*) FROM cost_corrections) AS cost_corrections,
+  (SELECT count(*) FROM materials) AS materials;
 ```
 
 - **All zero:** put the previous web build back, then the previous API. Tested on the migrated database. Temporary passwords give full

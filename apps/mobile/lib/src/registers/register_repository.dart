@@ -27,11 +27,6 @@ class RegisterRepository {
         await _client.record('/erp/registers/${kind.path}/$id'),
       );
 
-  /// Employees and expense categories only. Creating an account records an
-  /// opening balance, so that goes through the submission journal instead.
-  Future<void> create(RegisterKind kind, Map<String, dynamic> body) =>
-      _client.post('/erp/registers/${kind.path}', body: body);
-
   Future<RegisterRecord> update(
     RegisterKind kind,
     String id,

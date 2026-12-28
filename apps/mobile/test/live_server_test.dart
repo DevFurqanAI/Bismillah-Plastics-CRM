@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:decimal/decimal.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/src/api/submission.dart';
@@ -10,6 +12,8 @@ import 'package:mobile/src/common/paged_query.dart';
 import 'package:mobile/src/dashboard/dashboard_repository.dart';
 import 'package:mobile/src/masters/master_models.dart';
 import 'package:mobile/src/masters/master_repository.dart';
+import 'package:mobile/src/materials/material_models.dart';
+import 'package:mobile/src/materials/material_repository.dart';
 import 'package:mobile/src/registers/register_models.dart';
 import 'package:mobile/src/registers/register_repository.dart';
 import 'package:mobile/src/sales/sales_models.dart';
@@ -85,6 +89,12 @@ void main() {
       (await app.read(salesRepositoryProvider).stock(const ListQuery(), 1)).data
           .singleWhere((r) => r.id == product)
           .quantity;
+  Future<StockMaterial> material(String name) async =>
+      (await app
+              .read(materialRepositoryProvider)
+              .list(const ListQuery(status: 'all'), 1))
+          .data
+          .singleWhere((r) => r.name == name);
   Future<String> balance(LedgerScope scope, String id) async => Money.toRequest(
     (await app.read(salesRepositoryProvider).ledger(scope, id)).balance,
   );
@@ -169,7 +179,11 @@ void main() {
       'kind': 'PURCHASE',
       'supplierId': supplier.id,
       'lines': [
-        {'productId': product.id, 'quantity': 10, 'rate': '60.00'},
+        {
+          'materialId': (await material('Shared dana')).id,
+          'quantity': '10',
+          'rate': '60.00',
+        },
       ],
       'discount': '0.00',
       'charges': '0.00',
@@ -177,6 +191,8 @@ void main() {
       'draft': false,
     });
     expect(bill.isOpenBill, isTrue);
+    expect(bill.lines, isEmpty);
+    expect(bill.supplies.single.size, '10 kg');
     await record({
       'kind': 'SUPPLIER_PAYMENT',
       'supplierId': supplier.id,
@@ -188,7 +204,61 @@ void main() {
       'kind': 'PRODUCTION',
       'productId': product.id,
       'quantity': 5,
+      'materials': [
+        {
+          'materialId': (await material('Shared dana')).id,
+          'quantity': '2.5',
+          'basis': 'ESTIMATED',
+        },
+      ],
     });
+    // Scrap into our own dana, then green cans from both recycled sources.
+    final scrap = await material('Shared scrap');
+    final own = await material('Shared own'), market = await material('Market');
+    final recycled = await record({
+      'kind': 'RECYCLING',
+      'scrapId': scrap.id,
+      'scrapQuantity': '20',
+      'danaId': own.id,
+      'danaQuantity': '18.125',
+    });
+    expect(recycled.stockMoved, '-20 kg → 18.125 kg');
+    final green = await find(MasterKind.products, 'Green can');
+    expect((green as Product).variant, ProductVariant.recycled);
+    final mixed = {
+      'kind': 'PRODUCTION',
+      'productId': green.id,
+      'quantity': 4,
+      'materials': [
+        {'materialId': market.id, 'quantity': '3', 'basis': 'MEASURED'},
+        {'materialId': own.id, 'quantity': '2.25', 'basis': 'ESTIMATED'},
+      ],
+    };
+    final made = await record(mixed);
+    expect(made.used, 'Market 3 kg, Shared own 2.25 kg');
+    expect(made.supplies.first.basis, Basis.measured);
+    await expectLater(
+      record({
+        ...mixed,
+        'materials': [
+          {
+            'materialId': (await material('Shared dana')).id,
+            'quantity': '1',
+            'basis': 'ESTIMATED',
+          },
+        ],
+      }),
+      throwsA(anything),
+    );
+    expect(await stock(green.id), 4);
+    for (final (name, left) in [
+      ('Shared dana', '7.5'),
+      ('Shared scrap', '10'),
+      ('Shared own', '15.875'),
+      ('Market', '7'),
+    ]) {
+      expect((await material(name)).quantity, Decimal.parse(left));
+    }
     await record({
       'kind': 'ADJUSTMENT',
       'productId': product.id,
@@ -206,7 +276,7 @@ void main() {
       'accountId': cash.id,
       'destinationId': bank.id,
     });
-    expect(await stock(product.id), 62);
+    expect(await stock(product.id), 52);
     expect(await balance(LedgerScope.accounts, cash.id), '400.00');
     expect(await balance(LedgerScope.accounts, bank.id), '300.00');
     expect(await balance(LedgerScope.suppliers, supplier.id), '400.00');
@@ -281,13 +351,14 @@ void main() {
         'notes': 'Poor batch',
         'refund': '0.00',
         'lines': [
-          {'lineId': bill.lines.single.id, 'quantity': 7},
+          {'lineId': bill.supplies.single.id, 'quantity': '7'},
         ],
       }),
     );
     expect(Money.toRequest(sent.available!), '20.00');
     expect((await transactions.get(bill.id)).statusLabel, 'Settled');
-    expect(await stock(product.id), 48);
+    expect(await stock(product.id), 45);
+    expect((await material('Shared dana')).quantity, Decimal.parse('0.5'));
     expect(await balance(LedgerScope.accounts, cash.id), '1550.00');
     expect(await balance(LedgerScope.customers, customer.id), '-550.00');
     expect(await balance(LedgerScope.suppliers, supplier.id), '-20.00');
@@ -389,11 +460,11 @@ void main() {
     }
     for (final (name, units) in [
       ('Water can 19L', 161),
-      ('Laundry basket', 100),
-      ('HDPE granules (kg)', 300),
+      ('Laundry basket', 120),
     ]) {
       expect(await stock((await find(MasterKind.products, name)).id), units);
     }
+    expect((await material('HDPE granules')).quantity, Decimal.fromInt(300));
   }, skip: _phase == '5' ? false : 'Run by the API suite.');
 
   // The other half is apps/api/test/request-safety-database.test.mjs. Its link

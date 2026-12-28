@@ -3,11 +3,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../api/api_exception.dart';
 import '../../auth/auth_controller.dart';
 import '../../common/business_date.dart';
+import '../../common/document.dart';
 import '../../common/money.dart';
+import '../../common/share_file.dart';
 import '../../common/widgets/async_view.dart';
 import '../../common/widgets/paged_list.dart';
+import '../../common/widgets/period_chips.dart';
 import '../../common/widgets/record_picker.dart';
 import '../../transactions/screens/transaction_form_screen.dart';
 import '../../transactions/settlement.dart';
@@ -22,6 +26,92 @@ class LedgerScreen extends ConsumerWidget {
 
   final LedgerScope scope;
   final String id;
+
+  Future<List<LedgerEntry>> _entries(WidgetRef ref) async {
+    final range = ref.read(ledgerRangeProvider((scope, id)))?.range;
+    final rows = await wholeList(
+      ref.read(accountClientProvider).client,
+      '/erp/ledgers/${scope.path}/$id',
+      {'from': ?range?.from, 'to': ?range?.to},
+    );
+    return rows.map(LedgerEntry.fromJson).toList();
+  }
+
+  /// An entry's effect in the two columns a statement has.
+  static (Decimal, Decimal) _split(Decimal amount) =>
+      amount < Decimal.zero ? (Decimal.zero, -amount) : (amount, Decimal.zero);
+
+  List<String> get _headers => [
+    'Date',
+    'Entry',
+    'Reference',
+    scope == LedgerScope.accounts ? 'Money in' : 'Debit',
+    scope == LedgerScope.accounts ? 'Money out' : 'Credit',
+    'Balance',
+  ];
+
+  Future<SharedFile> _csv(WidgetRef ref) async => csvFile(
+    '${scope.path}-statement',
+    [..._headers, 'Notes'],
+    [
+      for (final entry in await _entries(ref))
+        [
+          entry.date,
+          ledgerLabel(entry.kind),
+          entry.reference,
+          Money.toRequest(_split(entry.amount).$1),
+          Money.toRequest(_split(entry.amount).$2),
+          Money.toRequest(entry.balance),
+          entry.notes,
+        ],
+    ],
+  );
+
+  Future<SharedFile> _statement(WidgetRef ref, String name) async {
+    final range = ref.read(ledgerRangeProvider((scope, id)))?.range;
+    // Balances and entries come from separate reads, so they are only used
+    // together when they agree.
+    final entries = await _entries(ref);
+    final ledger = await ref
+        .read(salesRepositoryProvider)
+        .ledger(scope, id, from: range?.from, to: range?.to);
+    if (ledger.total != entries.length ||
+        (entries.isNotEmpty && entries.last.balance != ledger.balance)) {
+      throw ApiException.local(
+        'Entries are being made while this file is prepared. Try again in a '
+        'moment.',
+      );
+    }
+    return documentFile(
+      ref,
+      PrintableDocument(
+        title: '${scope.title} · $name',
+        fileName: '${scope.path}-statement',
+        textColumns: 3,
+        summary: [
+          (
+            'Period',
+            range == null ? 'All entries' : '${range.from} to ${range.to}',
+          ),
+          ('Balance before range', Money.format(ledger.opening)),
+          ('Balance through end date', Money.format(ledger.balance)),
+        ],
+        headers: _headers,
+        rows: [
+          for (final entry in entries)
+            [
+              entry.date,
+              ledgerLabel(entry.kind),
+              entry.reference,
+              Money.formatPlain(_split(entry.amount).$1),
+              Money.formatPlain(_split(entry.amount).$2),
+              Money.formatPlain(entry.balance),
+            ],
+        ],
+        notes: [_Summary._meaning(scope, ledger.balance)],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -81,33 +171,13 @@ class LedgerScreen extends ConsumerWidget {
                 ),
               ),
             ),
-          IconButton(
-            icon: const Icon(Icons.date_range_outlined),
-            tooltip: 'Choose dates',
-            onPressed: () async {
-              final today = BusinessDate.calendar(BusinessDate.today());
-              final picked = await showDateRangePicker(
-                context: context,
-                firstDate: DateTime(2000),
-                lastDate: today,
-                initialDateRange: range == null
-                    ? null
-                    : DateTimeRange(
-                        start: BusinessDate.calendar(range.from),
-                        end: BusinessDate.calendar(range.to),
-                      ),
-              );
-              if (picked == null) return;
-              ref
-                  .read(ledgerRangeProvider(key).notifier)
-                  .select(
-                    DateRange(
-                      BusinessDate.fromCalendar(picked.start),
-                      BusinessDate.fromCalendar(picked.end),
-                    ),
-                  );
-            },
-          ),
+          if (name != null && ledger.value!.total > 0)
+            ShareButton(
+              files: {
+                'Statement as PDF': () => _statement(ref, name),
+                'Statement as CSV': () => _csv(ref),
+              },
+            ),
         ],
       ),
       body: switch (ledger) {
@@ -127,8 +197,7 @@ class LedgerScreen extends ConsumerWidget {
             ledger: controller.summary!,
             scope: scope,
             range: range,
-            onClear: () =>
-                ref.read(ledgerRangeProvider(key).notifier).select(null),
+            onPeriod: ref.read(ledgerRangeProvider(key).notifier).select,
             position: scope == LedgerScope.accounts
                 ? null
                 : _Position(scope: scope, id: id),
@@ -146,35 +215,27 @@ class _Summary extends StatelessWidget {
     required this.ledger,
     required this.scope,
     required this.range,
-    required this.onClear,
+    required this.onPeriod,
     this.position,
   });
 
   final Ledger ledger;
   final LedgerScope scope;
-  final DateRange? range;
-  final VoidCallback onClear;
+  final Period? range;
+  final ValueChanged<Period?> onPeriod;
   final Widget? position;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final dates = range;
     return Padding(
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(ledger.name, style: theme.textTheme.titleLarge),
-          if (dates != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: InputChip(
-                label: Text('${dates.from} to ${dates.to}'),
-                onDeleted: onClear,
-                deleteButtonTooltipMessage: 'Show all dates',
-              ),
-            ),
+          const SizedBox(height: 8),
+          PeriodChips(value: range, allowAll: true, onChanged: onPeriod),
           const SizedBox(height: 12),
           Card(
             margin: EdgeInsets.zero,
@@ -364,34 +425,3 @@ class _EntryRow extends StatelessWidget {
     );
   }
 }
-
-String ledgerLabel(String kind) => switch (kind) {
-  'INVOICE' => 'Sales invoice',
-  'SALE_RETURN' => 'Goods returned',
-  'PURCHASE_RETURN' => 'Goods returned to supplier',
-  'CUSTOMER_REFUND' => 'Refund paid',
-  'SUPPLIER_REFUND' => 'Refund received',
-  'CUSTOMER_OPENING_CREDIT' => 'Opening credit',
-  'SUPPLIER_OPENING_ADVANCE' => 'Opening advance',
-  'ACCOUNT_OPENING_CORRECTION' => 'Opening balance correction',
-  'CUSTOMER_RECEIPT' => 'Payment received',
-  'RECEIPT_REVERSAL' => 'Payment reversed',
-  'PURCHASE' => 'Purchase bill',
-  'SUPPLIER_PAYMENT' => 'Payment made',
-  'CUSTOMER_PAYMENT' => 'Payment received',
-  'CUSTOMER_OPENING' || 'SUPPLIER_OPENING' => 'Opening balance',
-  'OPENING' => 'Opening balance',
-  'EXPENSE' => 'Expense',
-  'TRANSFER' => 'Transfer',
-  'CONTRIBUTION' => 'Owner contribution',
-  'WITHDRAWAL' => 'Owner withdrawal',
-  _ =>
-    kind
-        .split('_')
-        .map(
-          (word) => word.isEmpty
-              ? word
-              : word[0].toUpperCase() + word.substring(1).toLowerCase(),
-        )
-        .join(' '),
-};

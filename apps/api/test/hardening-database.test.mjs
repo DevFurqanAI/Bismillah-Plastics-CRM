@@ -191,7 +191,7 @@ test('races cannot oversell, over-return, over-refund, over-allocate or cross pa
   assert.equal(await race(4, '/erp/transactions', { kind: 'CUSTOMER_REFUND', date: today, sourceId: credit.id, amount: credit.remaining, accountId: cash.id }), wins(1, 3));
 
   const theirs = await act.invoice(b.id, [{ productId: p.id, quantity: 1, rate: '10' }]);
-  const bill = await act.transaction('PURCHASE', { supplierId: s.id, lines: [{ productId: p.id, quantity: 4, rate: '10' }] });
+  const bill = await act.transaction('PURCHASE', { supplierId: s.id, lines: [{ materialId: (await act.material()).id, quantity: '4', rate: '10' }] });
   const paid = await act.transaction('SUPPLIER_PAYMENT', { supplierId: z.id, amount: '1', accountId: cash.id });
   const own = await act.transaction('CUSTOMER_PAYMENT', { customerId: a.id, amount: '5', accountId: cash.id });
   const before = await live.db.$queryRaw`SELECT count(*)::int entries, sum(amount)::text total FROM account_entries`;
@@ -199,7 +199,7 @@ test('races cannot oversell, over-return, over-refund, over-allocate or cross pa
     assert.equal((await call('/erp/allocations', { method: 'POST', body: key({ sourceId, items }), status: 409 })).error.code, 'INVALID_ALLOCATION');
   }
   for (const amount of ['0', '-1', '1.001', 'abc', 1]) await call('/erp/allocations', { method: 'POST', body: key({ sourceId: own.id, items: [{ invoiceId: theirs.id, amount }] }), status: 400 });
-  assert.equal(await race(5, `/erp/transactions/${bill.id}/returns`, { date: today, notes: 'x', lines: [{ lineId: bill.lines[0].id, quantity: 3 }] }), wins(1, 4));
+  assert.equal(await race(5, `/erp/transactions/${bill.id}/returns`, { date: today, notes: 'x', lines: [{ lineId: bill.supplies[0].id, quantity: '3' }] }), wins(1, 4));
   // One of the four billed units is left to return. Allocation moved no money.
   assert.deepEqual(await live.db.$queryRaw`SELECT count(*)::int entries, sum(amount)::text total FROM account_entries`, before);
   await assert.rejects(live.db.$executeRaw`UPDATE sale_invoices SET credited = total + 1 WHERE id = ${theirs.id}::uuid`, /sale_invoice_settled/);
@@ -211,13 +211,15 @@ test('issued documents stay as they were when everything they mention is edited'
   const customer = await act.post('/customers', { name: 'Old customer', address: 'Old street', city: 'Lahore', phone: '1' }), supplier = await act.post('/suppliers', { name: 'Old supplier', address: 'Old lane' });
   const p = await act.product({ name: 'Old can', sellingPrice: '100', costPrice: '60' }); await act.opening(p.id, 20);
   const sale = await act.invoice(customer.id, [{ productId: p.id, quantity: 4, rate: '90' }], { received: '100', accountId: cash.id });
-  const bill = await act.transaction('PURCHASE', { supplierId: supplier.id, lines: [{ productId: p.id, quantity: 2, rate: '55' }] });
+  const dana = await act.material('PURE_DANA', { name: 'Old dana' });
+  const bill = await act.transaction('PURCHASE', { supplierId: supplier.id, lines: [{ materialId: dana.id, quantity: '2', rate: '55' }] });
   const damage = await act.transaction('DAMAGE', { productId: p.id, quantity: 1, notes: 'x' });
   const read = async () => [await call('/sales/invoices/' + sale.id), await call('/erp/transactions/' + bill.id), await call('/erp/transactions/' + damage.id), await call('/sales/receipts'), (await act.summary()).financial];
   const before = await read();
   assert.equal(before[0].data.issuedAs.party.address, 'Old street');
   const edit = async (path, change) => { const { data } = await call(path); await call(path, { method: 'PATCH', body: { name: data.name, ...change, revision: data.revision } }); };
   await edit('/customers/' + customer.id, { name: 'New customer', address: 'New street' }); await edit('/suppliers/' + supplier.id, { name: 'New supplier', address: 'New lane' });
+  await edit('/materials/' + dana.id, { name: 'New dana', classification: 'PURE_DANA', unit: 'KG' });
   await edit('/products/' + p.id, { name: 'New can', sellingPrice: '500', costPrice: '1' }); await edit('/erp/settings', { name: 'New business', address: 'New town' });
   assert.deepEqual(await read(), before);
   // A return made now still uses the old price and cost, under today's names.

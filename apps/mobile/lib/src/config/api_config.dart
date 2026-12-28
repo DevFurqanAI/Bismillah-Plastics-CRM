@@ -19,7 +19,7 @@ class ApiConfig {
   /// apps would show wrong balances. Add to it only with the screens to match.
   static const clientHeader = {
     'X-BP-Client': 'native',
-    'X-BP-Features': 'settlement',
+    'X-BP-Features': 'settlement,materials',
   };
 
   /// Writes serialise behind a single database advisory lock and the posting

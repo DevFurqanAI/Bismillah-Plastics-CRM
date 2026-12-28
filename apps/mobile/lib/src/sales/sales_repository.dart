@@ -5,6 +5,8 @@ import '../auth/auth_controller.dart';
 import '../common/business_date.dart';
 import '../common/paged_controller.dart';
 import '../common/paged_query.dart';
+import '../common/widgets/list_filters.dart';
+import '../masters/master_models.dart';
 import 'sales_models.dart';
 
 /// Which ledger to read: /erp/ledgers/:scope/:id.
@@ -40,18 +42,12 @@ class SalesRepository {
   Future<Invoice> invoice(String id) async =>
       Invoice.fromJson(await _client.record('/sales/invoices/$id'));
 
-  Future<ApiPage<Receipt>> receipts(
-    ListQuery query,
-    int page, {
-    String? status,
-  }) => _client.page<Receipt>(
-    '/sales/receipts',
-    Receipt.fromJson,
-    query: {
-      ...query.toParams(page, allow: ListQuery.sales),
-      'status': ?status,
-    },
-  );
+  Future<ApiPage<Receipt>> receipts(ListQuery query, int page) =>
+      _client.page<Receipt>(
+        '/sales/receipts',
+        Receipt.fromJson,
+        query: query.toParams(page, allow: ListQuery.sales),
+      );
 
   /// The rates agreed with one customer.
   Future<ApiPage<CustomerPrice>> prices(String customerId, int page) =>
@@ -111,13 +107,20 @@ class SalesRepository {
         query: query.toParams(page, allow: ListQuery.stock),
       );
 
-  Future<ApiPage<StockMovement>> movements(String productId, int page) =>
-      _client.page<StockMovement>(
-        '/finished-stock/$productId/movements',
-        StockMovement.fromJson,
-        // Pagination only on this one.
-        query: {'page': '$page', 'pageSize': '20'},
-      );
+  Future<ApiPage<StockMovement>> movements(
+    String productId,
+    int page,
+    DateRange? range,
+  ) => _client.page<StockMovement>(
+    '/finished-stock/$productId/movements',
+    StockMovement.fromJson,
+    query: {
+      'page': '$page',
+      'pageSize': '20',
+      'from': ?range?.from,
+      'to': ?range?.to,
+    },
+  );
 }
 
 final salesRepositoryProvider = Provider<SalesRepository>(
@@ -129,14 +132,33 @@ enum InvoiceFilter {
   all('All', null),
   open('To collect', 'OPEN'),
   draft('Drafts', 'DRAFT'),
+  unpaid('Unpaid', 'UNPAID'),
+  partlyPaid('Partially paid', 'PARTIALLY_PAID'),
   paid('Paid', 'PAID'),
-  reversed('Reversed', 'REVERSED');
+  cancelled('Cancelled', 'CANCELLED'),
+  reversed('Reversed', 'REVERSED'),
+  reversal('Reversals', 'REVERSAL');
 
   const InvoiceFilter(this.label, this.wire);
 
   final String label;
   final String? wire;
 }
+
+const invoiceFilters = ListFilters(
+  dates: true,
+  sorts: [...SortOption.documents, ...SortOption.amounts],
+  party: MasterKind.customers,
+  partyKey: 'customerId',
+);
+
+const receiptFilters = ListFilters(
+  dates: true,
+  sorts: [...SortOption.documents, ...SortOption.amounts],
+  statuses: {'ACTIVE': 'Recorded', 'REVERSED': 'Reversed'},
+  party: MasterKind.customers,
+  partyKey: 'customerId',
+);
 
 final invoiceFilterProvider =
     NotifierProvider<InvoiceFilterController, InvoiceFilter>(
@@ -259,19 +281,19 @@ class PriceListController extends PagedController<CustomerPrice> {
 final ledgerRangeProvider =
     NotifierProvider.family<
       LedgerRangeController,
-      DateRange?,
+      Period?,
       (LedgerScope, String)
     >(LedgerRangeController.new);
 
-class LedgerRangeController extends Notifier<DateRange?> {
+class LedgerRangeController extends Notifier<Period?> {
   LedgerRangeController(this.key);
 
   final (LedgerScope, String) key;
 
   @override
-  DateRange? build() => null;
+  Period? build() => null;
 
-  void select(DateRange? range) => state = range;
+  void select(Period? period) => state = period;
 }
 
 final ledgerProvider =
@@ -297,11 +319,12 @@ class LedgerController extends PagedController<LedgerEntry> {
 
   @override
   Future<ApiPage<LedgerEntry>> fetch(int page) async {
-    final range = ref.read(ledgerRangeProvider(key));
+    final period = ref.read(ledgerRangeProvider(key));
+    final range = period?.range;
     final ledger = await ref
         .read(salesRepositoryProvider)
         .ledger(key.$1, key.$2, page: page, from: range?.from, to: range?.to);
-    if (range == ref.read(ledgerRangeProvider(key))) summary = ledger;
+    if (period == ref.read(ledgerRangeProvider(key))) summary = ledger;
     return ApiPage(
       data: ledger.entries,
       page: ledger.page,
@@ -345,6 +368,23 @@ class StockListController extends PagedController<StockLevel> {
       .stock(ref.read(stockQueryProvider), page);
 }
 
+/// The days a product's movements cover. Null shows everything.
+final movementPeriodProvider =
+    NotifierProvider.family<MovementPeriodController, Period?, String>(
+      MovementPeriodController.new,
+    );
+
+class MovementPeriodController extends Notifier<Period?> {
+  MovementPeriodController(this.productId);
+
+  final String productId;
+
+  @override
+  Period? build() => null;
+
+  void select(Period? period) => state = period;
+}
+
 final movementsProvider =
     AsyncNotifierProvider.family<
       MovementsController,
@@ -358,9 +398,17 @@ class MovementsController extends PagedController<StockMovement> {
   final String productId;
 
   @override
-  void watchInputs() => ref.watch(salesRepositoryProvider);
+  void watchInputs() {
+    ref.watch(salesRepositoryProvider);
+    ref.watch(movementPeriodProvider(productId));
+  }
 
   @override
-  Future<ApiPage<StockMovement>> fetch(int page) =>
-      ref.read(salesRepositoryProvider).movements(productId, page);
+  Future<ApiPage<StockMovement>> fetch(int page) => ref
+      .read(salesRepositoryProvider)
+      .movements(
+        productId,
+        page,
+        ref.read(movementPeriodProvider(productId))?.range,
+      );
 }

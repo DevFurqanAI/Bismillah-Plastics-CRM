@@ -136,7 +136,9 @@ void main() {
 
       for (final preset in DatePreset.values) {
         final range = BusinessDate.rangeFor(preset);
-        expect(range.to, today, reason: '${preset.label} should end today');
+        if (preset != DatePreset.yesterday) {
+          expect(range.to, today, reason: '${preset.label} should end today');
+        }
         expect(
           range.from.compareTo(range.to) <= 0,
           isTrue,
@@ -145,6 +147,13 @@ void main() {
       }
 
       expect(BusinessDate.rangeFor(DatePreset.today).from, today);
+      final yesterday = BusinessDate.rangeFor(DatePreset.yesterday);
+      expect(yesterday.from, yesterday.to);
+      expect(
+        DateTime.parse('${today}T00:00:00Z')
+            .difference(DateTime.parse('${yesterday.to}T00:00:00Z')),
+        const Duration(days: 1),
+      );
       expect(
         BusinessDate.rangeFor(DatePreset.thisYear).from.endsWith('-01-01'),
         isTrue,

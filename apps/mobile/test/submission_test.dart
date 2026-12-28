@@ -16,6 +16,20 @@ import 'support/fake_server.dart';
 const ownerId = '826d2283-c56e-4343-827f-b9c91e829169';
 const otherId = '99999999-9999-4999-8999-999999999999';
 
+/// Storage a phone can refuse to write, or fail to read.
+class FaultyStore extends MemorySubmissionStore {
+  bool full = false;
+  bool locked = false;
+
+  @override
+  Future<List<PendingSubmission>> read() =>
+      locked ? Future.error(StateError('locked')) : super.read();
+
+  @override
+  Future<void> write(List<PendingSubmission> all) =>
+      full || locked ? Future.error(StateError('full')) : super.write(all);
+}
+
 /// One phone: storage that outlives the app, and a server to talk to.
 class Phone {
   Phone(this.onPost) {
@@ -44,7 +58,7 @@ class Phone {
   Reply Function(Seen request) onPost;
   late final FakeServer server;
   final sessions = MemorySessionStore(signedIn());
-  final journal = MemorySubmissionStore();
+  final journal = FaultyStore();
   String user = ownerId;
   bool offline = false;
   bool mustChange = false;
@@ -158,6 +172,47 @@ void main() {
         isA<SubmissionSaved>(),
       );
       expect(phone.sent[1], phone.sent[0]);
+    });
+
+    test('is not promised to survive when storage refuses it', () async {
+      var reply = const Lost() as Reply;
+      final phone = Phone((_) => reply);
+      await phone.launch();
+      phone.journal.full = true;
+      final lost = await phone.pay() as SubmissionUnresolved;
+      expect(lost.keptOnDevice, isFalse);
+      expect(phone.submissions.keptOnDevice, isFalse);
+
+      // The key is still there, so trying again is the same request.
+      expect(phone.waiting, hasLength(1));
+      phone.journal.full = false;
+      final again = await phone.submissions.retry(phone.waiting.single);
+      expect(again, isA<SubmissionUnresolved>());
+      reply = saved;
+      await phone.submissions.retry(phone.waiting.single);
+      expect(phone.sent.toSet().map((b) => '$b').toSet(), hasLength(1));
+      expect(phone.waiting, isEmpty);
+      expect(phone.submissions.keptOnDevice, isTrue);
+    });
+
+    test('is not erased by a new one when storage cannot be read', () async {
+      final phone = Phone((_) => const Lost());
+      await phone.launch();
+      await phone.pay();
+      final older = phone.journal.saved.single.requestId;
+
+      phone.app.dispose();
+      phone.journal.locked = true;
+      await phone.launch();
+      final next = await phone.pay() as SubmissionUnresolved;
+      expect(next.keptOnDevice, isFalse);
+      expect(phone.journal.saved.single.requestId, older);
+
+      phone.journal.locked = false;
+      final third = await phone.pay() as SubmissionUnresolved;
+      expect(third.keptOnDevice, isTrue);
+      expect(phone.journal.saved, hasLength(3));
+      expect(phone.waiting.first.requestId, older);
     });
 
     test('is discarded only once the server will never record it', () async {
@@ -408,6 +463,58 @@ void main() {
     expect(patch.body!['joiningDate'], '2021-03-04');
   });
 
+  for (final (kind, path, name) in [
+    (RegisterKind.employees, 'employees', 'employee'),
+    (RegisterKind.expenseCategories, 'expense-categories', 'expense category'),
+  ]) {
+    testWidgets('a new $name whose answer was lost is one request', (
+      tester,
+    ) async {
+      var reply = const Lost() as Reply;
+      final phone = Phone((_) => reply);
+      phone.journal.full = true;
+      await tester.pumpWidget(
+        ProviderScope(
+          retry: (_, _) => null,
+          overrides: [
+            transportProvider.overrideWithValue(phone.server),
+            sessionStoreProvider.overrideWithValue(phone.sessions),
+            submissionStoreProvider.overrideWithValue(phone.journal),
+          ],
+          child: MaterialApp(home: RegisterFormScreen(kind: kind)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField).first, 'Bilal');
+      // A focused field scrolls itself back into view.
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Create'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(find.text('Create'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Create'));
+      // The form is busy behind the question, so it never settles.
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      // Storage is full, so nothing promises that it can wait.
+      expect(find.textContaining('could not store the entry'), findsOneWidget);
+      expect(find.text('Leave for later'), findsNothing);
+      reply = saved;
+      await tester.tap(find.text('Try again'));
+      await tester.pumpAndSettle();
+      final posts = phone.server.posts('/erp/registers/$path').toList();
+      expect(posts, hasLength(2));
+      expect(posts[0].body!['requestId'], isA<String>());
+      expect(posts[1].body, posts[0].body);
+      expect(posts[0].body!['name'], 'Bilal');
+    });
+  }
+
   test('NEW-04: everything the app links to is a real screen', () {
     final container = ProviderContainer(
       overrides: [
@@ -422,6 +529,8 @@ void main() {
         for (final item in group.items) item.route,
       '/registers/accounts',
       '/registers/expense-categories',
+      '/transactions/CONTRIBUTION',
+      '/transactions/WITHDRAWAL',
       '/unconfirmed',
       '/receipts',
       '/receipts/1',

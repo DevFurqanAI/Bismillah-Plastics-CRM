@@ -43,6 +43,7 @@ async function reconcile(live, { call, act }) {
   }
   const broken = await live.db.$queryRaw`
     SELECT 'stock' what, s.product_id::text id FROM finished_stock s WHERE s.quantity <> (SELECT sum(quantity) FROM stock_movements m WHERE m.product_id = s.product_id)
+    UNION ALL SELECT 'material', m.id::text FROM materials m WHERE m.quantity <> coalesce((SELECT sum(quantity) FROM material_movements v WHERE v.material_id = m.id),0)
     UNION ALL SELECT 'credited', i.id::text FROM sale_invoices i WHERE i.credited <> coalesce((SELECT sum(amount) FROM payment_allocations a WHERE a.invoice_id = i.id AND a.released_on IS NULL),0)
     UNION ALL SELECT 'overdrawn', t.id::text FROM business_transactions t WHERE t.reverses_id IS NULL
       AND coalesce((SELECT sum(amount) FROM payment_allocations a WHERE a.source_id = t.id AND a.released_on IS NULL),0)
@@ -148,7 +149,8 @@ test('FIN-07: a payment is allocated by hand, in parts, across documents, and on
 test('FIN-07: supplier payments, and openings in both directions, allocate the same way', () => withLive(async live => {
   const s = await start(live), { act } = s;
   const bank = await act.account('BANK', '5000'), supplier = await act.supplier(), customer = await act.customer(), product = await act.product();
-  const bill = await act.transaction('PURCHASE', { supplierId: supplier.id, lines: [{ productId: product.id, quantity: 10, rate: '40' }] });
+  await act.opening(product.id, 5);
+  const bill = await act.transaction('PURCHASE', { supplierId: supplier.id, lines: [{ materialId: (await act.material()).id, quantity: '10', rate: '40' }] });
   const owed = await act.transaction('SUPPLIER_OPENING', { supplierId: supplier.id, amount: '250' });
   const payment = await act.transaction('SUPPLIER_PAYMENT', { supplierId: supplier.id, amount: '500', accountId: bank.id });
   const done = await s.allocate(payment.id, [{ documentId: owed.id, amount: '250' }, { documentId: bill.id, amount: '200' }]);
@@ -234,26 +236,26 @@ test('FIN-08: part of a sale comes back at the price, discount, charges and cost
 
 test('FIN-08: part of a purchase goes back at the price it was billed at', () => withLive(async live => {
   const s = await start(live), { act } = s;
-  const bank = await act.account('BANK', '1000'), supplier = await act.supplier(), customer = await act.customer(), product = await act.product({ costPrice: '25' });
+  const bank = await act.account('BANK', '1000'), supplier = await act.supplier(), product = await act.product({ variant: 'PURE', costPrice: '25' }), dana = await act.material();
   // 10 x 20 = 200, less 10, plus 4 = 194. 100 is paid.
-  const bill = await act.transaction('PURCHASE', { supplierId: supplier.id, lines: [{ productId: product.id, quantity: 10, rate: '20' }], discount: '10', charges: '4', paid: '100', accountId: bank.id });
+  const bill = await act.transaction('PURCHASE', { supplierId: supplier.id, lines: [{ materialId: dana.id, quantity: '10', rate: '20' }], discount: '10', charges: '4', paid: '100', accountId: bank.id });
   // 6 back: 120 - 6 + 2.40 = 116.40. 94 clears the bill, 22.40 is over, 10 is refunded.
-  const back = await s.billReturn(bill.id, [{ lineId: bill.lines[0].id, quantity: 6 }], { refund: '10', accountId: bank.id });
-  assert.deepEqual([back.kind, n(back.amount), back.available, back.source.id, back.lines[0].quantity], ['PURCHASE_RETURN', 116.4, '12.40', bill.id, -6]);
+  const back = await s.billReturn(bill.id, [{ lineId: bill.supplies[0].id, quantity: '6' }], { refund: '10', accountId: bank.id });
+  assert.deepEqual([back.kind, n(back.amount), back.available, back.source.id, n(back.supplies[0].quantity)], ['PURCHASE_RETURN', 116.4, '12.40', bill.id, -6]);
   const now = await s.entry(bill.id);
-  assert.deepEqual([now.outstanding, now.returnStatus, now.reversible, now.lines[0].returned, n(now.amount)], ['0.00', 'PARTIAL', false, 6, 194]);
+  assert.deepEqual([now.outstanding, now.returnStatus, now.reversible, n(now.supplies[0].returned), n(now.amount)], ['0.00', 'PARTIAL', false, 6, 194]);
   const { financial: f, positions: p } = await act.summary();
   assert.deepEqual([f.purchases, f.net, f.inventoryLoss, p.bank, p.payable, p.supplierAdvances].map(n), [77.6, 0, 0, 910, 0, 12.4]);
   assert.equal(n((await s.call('/erp/reports/breakdown?group=supplier-purchases')).data[0].amount), 77.6);
 
-  // Three of the last four are sold, so four cannot go back; nothing is left half done.
-  await act.invoice(customer.id, [{ productId: product.id, quantity: 3, rate: '30' }]);
-  const count = () => Promise.all([live.db.businessTransaction.count(), live.db.stockMovement.count(), live.db.paymentAllocation.count(), live.db.erpRequest.count()]);
+  // Three of the last four are used, so four cannot go back; nothing is left half done.
+  await act.transaction('PRODUCTION', { productId: product.id, quantity: 5, materials: [{ materialId: dana.id, quantity: '3' }] });
+  const count = () => Promise.all([live.db.businessTransaction.count(), live.db.materialMovement.count(), live.db.paymentAllocation.count(), live.db.erpRequest.count()]);
   const before = await count();
-  assert.equal(await s.code(`/erp/transactions/${bill.id}/returns`, { date: today, notes: 'x', lines: [{ lineId: bill.lines[0].id, quantity: 4 }] }), 'INSUFFICIENT_STOCK');
+  assert.equal(await s.code(`/erp/transactions/${bill.id}/returns`, { date: today, notes: 'x', lines: [{ lineId: bill.supplies[0].id, quantity: '4' }] }), 'INSUFFICIENT_STOCK');
   assert.deepEqual(await count(), before);
   // The advance settles the next bill, or is refunded later.
-  const next = await act.transaction('PURCHASE', { supplierId: supplier.id, lines: [{ productId: product.id, quantity: 1, rate: '10' }] });
+  const next = await act.transaction('PURCHASE', { supplierId: supplier.id, lines: [{ materialId: dana.id, quantity: '1', rate: '10' }] });
   await s.allocate(back.id, [{ documentId: next.id, amount: '10' }]);
   assert.equal(await s.code('/erp/transactions', { kind: 'SUPPLIER_REFUND', date: today, sourceId: back.id, amount: '2.41', accountId: bank.id }), 'REFUND_EXCEEDS_CREDIT');
   await act.transaction('SUPPLIER_REFUND', { sourceId: back.id, amount: '2.40', accountId: bank.id });
@@ -301,7 +303,7 @@ test('a document keeps the details it was issued with', () => withLive(async liv
   await act.opening(product.id, 10);
   const lines = [{ productId: product.id, quantity: 1, rate: '10' }];
   const invoice = await act.invoice(customer.id, lines, { received: '5', accountId: cash.id }), draft = await act.invoice(customer.id, lines, { draft: true });
-  const bill = await act.transaction('PURCHASE', { supplierId: supplier.id, lines });
+  const bill = await act.transaction('PURCHASE', { supplierId: supplier.id, lines: [{ materialId: (await act.material()).id, quantity: '1', rate: '10' }] });
   assert.equal(draft.issuedAs, null, 'a draft has not been issued');
 
   await settings({ ...old, name: 'Bismillah Industries', address: '2 New Road', invoiceFooter: '' }, revision);

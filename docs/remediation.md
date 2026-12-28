@@ -107,7 +107,8 @@ allocation; partial returns with refund or credit; openings in both directions; 
 - A unit is in one line only: returned goods leave cost of goods, and only the damaged ones become a loss. **Do not also enter
   damage as an expense**, or it counts twice. The same goes for wages or power already inside a standard cost.
 - Stock adjustments (count corrections) are not a loss. Record broken or lost goods as damage.
-- Purchases, payments, allocations, refunds, transfers, owner money and every kind of opening are never profit.
+- Services and supplies on a purchase bill are an operating expense on the bill date (since materials, `docs/manufacturing.md`).
+- Materials bought, payments, allocations, refunds, transfers, owner money and every kind of opening are never profit.
 - **Stock value** is units on hand x today's standard cost, so it does move when a cost is edited. For a past date it uses
   that day's units at today's cost.
 
@@ -292,7 +293,6 @@ In `finance`, one net profit went from 550 to 250 because five damaged units at 
 
 **Known, accepted**
 
-- The phone's invoice list has no date range, unlike the web list.
 - An invoice receipt and a general payment are both numbered `REC-` from separate series, so two papers can share a number. Changing it would renumber documents already handed out.
 - An old browser tab shows a general error, not the advice to reload. It shows no wrong figure.
 - Browser, drill and speed scripts were one-off and are not in the repository. There is no CI; the commands above are run by hand.

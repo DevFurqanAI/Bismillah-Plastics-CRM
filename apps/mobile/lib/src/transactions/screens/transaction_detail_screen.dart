@@ -1,3 +1,4 @@
+import 'package:decimal/decimal.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -5,11 +6,15 @@ import 'package:go_router/go_router.dart';
 import '../../api/api_exception.dart';
 import '../../auth/auth_controller.dart';
 import '../../common/business_date.dart';
+import '../../common/document.dart';
 import '../../common/money.dart';
+import '../../common/record_documents.dart';
 import '../../common/screens/not_found_screen.dart';
+import '../../common/share_file.dart';
 import '../../common/widgets/async_view.dart';
 import '../../common/widgets/posting_dialogs.dart';
 import '../../common/widgets/submission_ui.dart';
+import '../../materials/material_models.dart';
 import '../settlement.dart';
 import '../settlement_widgets.dart';
 import '../transaction_models.dart';
@@ -144,8 +149,18 @@ class _DetailState extends ConsumerState<_Detail> {
               ReturnableLine(
                 line.id,
                 line.productName,
+                Decimal.fromInt(line.quantity - line.returned),
+                line.rate,
+              ),
+          // Services have no unit and cannot be sent back.
+          for (final line in tx.supplies)
+            if (line.unit != null && line.returned < line.quantity)
+              ReturnableLine(
+                line.id,
+                line.description,
                 line.quantity - line.returned,
                 line.rate,
+                line.unit,
               ),
         ],
       ),
@@ -219,6 +234,87 @@ class _DetailState extends ConsumerState<_Detail> {
     reportPosting(context, outcome, saved);
   }
 
+  /// Materials in their own units, and services on a bill.
+  List<Widget> _supplies(ThemeData theme) {
+    if (tx.supplies.isEmpty) {
+      return [
+        if (tx.kind == TxKind.production)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 16),
+            child: Text(
+              'Recorded before materials were tracked, so what was used is not '
+              'known.',
+              style: theme.textTheme.bodySmall,
+            ),
+          ),
+      ];
+    }
+    final money = !tx.kind.isInventory;
+    return [
+      Text(
+        tx.kind == TxKind.production
+            ? 'Materials used'
+            : money
+            ? 'Materials and services'
+            : 'Materials',
+        style: theme.textTheme.titleSmall,
+      ),
+      const SizedBox(height: 8),
+      for (final line in tx.supplies)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(line.description),
+                    Text(
+                      [
+                        line.about,
+                        if (tx.kind == TxKind.production) line.basis.label,
+                        if (tx.kind == TxKind.materialCount) ...[
+                          'In the books ${measure(line.bookQuantity, line.unit)}',
+                          'Counted ${measure(line.countedQuantity, line.unit)}',
+                        ],
+                        if (line.returned > Decimal.zero)
+                          '${measure(line.returned, line.unit)} returned',
+                      ].join(' · '),
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              Text(
+                line.unit == null
+                    ? ''
+                    : money
+                    ? '${line.size} × ${Money.formatPlain(line.rate)}'
+                    : tx.kind == TxKind.production
+                    ? line.size
+                    : measure(line.quantity, line.unit),
+              ),
+              if (money) ...[
+                const SizedBox(width: 12),
+                SizedBox(
+                  width: 86,
+                  child: Text(
+                    Money.formatPlain(line.total),
+                    textAlign: TextAlign.right,
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      const Divider(height: 24),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -226,7 +322,17 @@ class _DetailState extends ConsumerState<_Detail> {
     final inventory = tx.kind.isInventory;
 
     return Scaffold(
-      appBar: AppBar(title: Text(tx.kind.singular)),
+      appBar: AppBar(
+        title: Text(tx.kind.singular),
+        actions: [
+          ShareButton(
+            files: {
+              'Share or print document': () =>
+                  documentFile(ref, transactionDocument(tx)),
+            },
+          ),
+        ],
+      ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -304,6 +410,7 @@ class _DetailState extends ConsumerState<_Detail> {
               ),
             const Divider(height: 24),
           ],
+          ..._supplies(theme),
 
           if (!inventory) ...[
             if (tx.kind.isBill || tx.kind.isReturn) ...[

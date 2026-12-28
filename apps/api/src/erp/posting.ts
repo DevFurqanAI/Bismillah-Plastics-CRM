@@ -164,8 +164,8 @@ export async function moveStock(tx: Tx, input: {
   return tx.stockMovement.create({data: input});
 }
 
-export function totals(lines: {quantity: number; rate: string}[], discount: string, charges: string) {
-  const subtotal = lines.reduce((sum, item) => sum + BigInt(item.quantity) * parseMoney(item.rate), 0n);
+export function totals(lines: bigint[], discount: string, charges: string) {
+  const subtotal = lines.reduce((sum, value) => sum + value, 0n);
   const deducted = parseMoney(discount);
   const total = subtotal - deducted + parseMoney(charges);
   if (subtotal < deducted || total <= 0n) throw new Error('Discount cannot exceed subtotal and the total must be positive.');

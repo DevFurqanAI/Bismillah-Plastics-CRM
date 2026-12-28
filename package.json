@@ -24,6 +24,7 @@
     "dev:api:watch": "npm run dev:watch -w @bp/api",
     "dev:api:serve": "npm run dev:serve -w @bp/api",
     "auth:bootstrap": "npm run auth:bootstrap -w @bp/api",
+    "auth:recover-admin": "npm run auth:recover-admin -w @bp/api",
     "auth:test:deploy": "npm run auth:test:deploy -w @bp/api",
     "auth:test:db": "npm run auth:test:db -w @bp/api",
     "auth:mfa:key": "npm run auth:mfa:key -w @bp/api",

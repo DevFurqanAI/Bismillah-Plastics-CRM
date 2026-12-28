@@ -3,12 +3,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../materials/material_models.dart';
 import '../../api/api_exception.dart';
 import '../../auth/auth_controller.dart';
 import '../../common/business_date.dart';
 import '../../common/money.dart';
 import '../../common/widgets/app_shell.dart';
 import '../../common/widgets/brand.dart';
+import '../../common/widgets/period_chips.dart';
 import '../../registers/register_models.dart';
 import '../../sales/sales_repository.dart';
 import '../../transactions/transaction_models.dart';
@@ -87,7 +89,7 @@ class _DashboardBody extends ConsumerWidget {
   const _DashboardBody({required this.summary, required this.preset});
 
   final DashboardSummary summary;
-  final DatePreset preset;
+  final Period preset;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -99,10 +101,10 @@ class _DashboardBody extends ConsumerWidget {
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
       children: [
-        _PresetSelector(
-          selected: preset,
-          onSelected: (next) =>
-              ref.read(dashboardPresetProvider.notifier).select(next),
+        PeriodChips(
+          value: preset,
+          onChanged: (next) =>
+              ref.read(dashboardPresetProvider.notifier).select(next!),
         ),
         const SizedBox(height: 16),
 
@@ -188,6 +190,20 @@ class _DashboardBody extends ConsumerWidget {
                     context.push('/ledgers/${LedgerScope.suppliers.path}'),
               ),
               _StatTile(
+                label: 'Customers in credit',
+                value: Money.formatCompact(positions.customerCredits),
+                icon: Icons.person_add_alt,
+                onTap: () =>
+                    context.push('/ledgers/${LedgerScope.customers.path}'),
+              ),
+              _StatTile(
+                label: 'Suppliers in advance',
+                value: Money.formatCompact(positions.supplierAdvances),
+                icon: Icons.local_shipping_outlined,
+                onTap: () =>
+                    context.push('/ledgers/${LedgerScope.suppliers.path}'),
+              ),
+              _StatTile(
                 label: 'Cash',
                 value: Money.formatCompact(positions.cash),
                 icon: Icons.payments_outlined,
@@ -231,7 +247,26 @@ class _DashboardBody extends ConsumerWidget {
 
           if (summary.lowStock.isNotEmpty) ...[
             const SizedBox(height: 16),
-            _LowStockCard(items: summary.lowStock),
+            _LowStockCard(
+              title: 'Low stock',
+              items: [
+                for (final item in summary.lowStock)
+                  (item.name, '${item.quantity} / ${item.threshold}'),
+              ],
+            ),
+          ],
+          if (summary.lowMaterials.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            _LowStockCard(
+              title: 'Low materials',
+              items: [
+                for (final item in summary.lowMaterials)
+                  (
+                    item.name,
+                    '${item.quantity} / ${measure(item.threshold, item.unit)}',
+                  ),
+              ],
+            ),
           ],
 
           if (summary.expenses.isNotEmpty) ...[
@@ -250,38 +285,11 @@ class _DashboardBody extends ConsumerWidget {
     );
   }
 
-  static String _rangeLabel(DatePreset preset) {
-    final range = BusinessDate.rangeFor(preset);
+  static String _rangeLabel(Period preset) {
+    final range = preset.range;
     return range.from == range.to
         ? BusinessDate.display(range.from)
         : '${BusinessDate.display(range.from)} – ${BusinessDate.display(range.to)}';
-  }
-}
-
-class _PresetSelector extends StatelessWidget {
-  const _PresetSelector({required this.selected, required this.onSelected});
-
-  final DatePreset selected;
-  final ValueChanged<DatePreset> onSelected;
-
-  @override
-  Widget build(BuildContext context) {
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(
-        children: [
-          for (final preset in DatePreset.values)
-            Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: ChoiceChip(
-                label: Text(preset.label),
-                selected: preset == selected,
-                onSelected: (_) => onSelected(preset),
-              ),
-            ),
-        ],
-      ),
-    );
   }
 }
 
@@ -452,9 +460,10 @@ class _StatTile extends StatelessWidget {
 }
 
 class _LowStockCard extends StatelessWidget {
-  const _LowStockCard({required this.items});
+  const _LowStockCard({required this.title, required this.items});
 
-  final List<LowStockItem> items;
+  final String title;
+  final List<(String, String)> items;
 
   @override
   Widget build(BuildContext context) {
@@ -475,22 +484,22 @@ class _LowStockCard extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 Text(
-                  'Low stock (${items.length})',
+                  '$title (${items.length})',
                   style: const TextStyle(fontWeight: FontWeight.w600),
                 ),
               ],
             ),
             const SizedBox(height: 10),
-            for (final item in items)
+            for (final (name, level) in items)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Row(
                   children: [
                     Expanded(
-                      child: Text(item.name, overflow: TextOverflow.ellipsis),
+                      child: Text(name, overflow: TextOverflow.ellipsis),
                     ),
                     Text(
-                      '${item.quantity} / ${item.threshold}',
+                      level,
                       style: TextStyle(
                         color: scheme.error,
                         fontWeight: FontWeight.w600,

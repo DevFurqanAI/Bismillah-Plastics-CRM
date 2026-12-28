@@ -6,8 +6,11 @@ import 'package:go_router/go_router.dart';
 import '../../api/api_exception.dart';
 import '../../auth/auth_controller.dart';
 import '../../common/business_date.dart';
+import '../../common/document.dart';
 import '../../common/money.dart';
+import '../../common/record_documents.dart';
 import '../../common/screens/not_found_screen.dart';
+import '../../common/share_file.dart';
 import '../../common/widgets/async_view.dart';
 import '../../common/widgets/posting_dialogs.dart';
 import '../../common/widgets/submission_ui.dart';
@@ -156,7 +159,7 @@ class _DetailState extends ConsumerState<_Detail> {
               ReturnableLine(
                 line.id,
                 line.productName,
-                line.quantity - line.returned,
+                Decimal.fromInt(line.quantity - line.returned),
                 line.rate,
               ),
         ],
@@ -195,7 +198,17 @@ class _DetailState extends ConsumerState<_Detail> {
         invoice.allocations.any((row) => row.isActive);
 
     return Scaffold(
-      appBar: AppBar(title: Text(invoice.reference_)),
+      appBar: AppBar(
+        title: Text(invoice.reference_),
+        actions: [
+          ShareButton(
+            files: {
+              'Share or print invoice': () =>
+                  documentFile(ref, invoiceDocument(invoice)),
+            },
+          ),
+        ],
+      ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [

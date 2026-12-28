@@ -1,8 +1,13 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Search, X } from 'lucide-react';
-import { todayKarachi } from '../features/sales/sales-model';
+import { dayBefore, todayKarachi } from '../features/sales/sales-model';
 import { Button, Field } from './ui';
 
+/// Pure and recycled cans are stocked, priced and sold separately.
+export function VariantFilter({value,onChange}: {value:string;onChange:(value:string)=>void}) {
+  return <label className="ui-field">Made from<select value={value} onChange={e=>onChange(e.target.value)}>
+    <option value="">All</option><option value="PURE">Pure dana</option><option value="RECYCLED">Recycled dana</option><option value="NONE">Not set</option></select></label>;
+}
 export function SearchInput({value,onChange,label='Search',placeholder='Search records…'}:{
   value:string;onChange:(text:string)=>void;label?:string;placeholder?:string;
 }) {
@@ -26,7 +31,7 @@ export function FilterBar({children,active,onClear}:{children:ReactNode;active?:
   return <div className="table-filters">{children}{active&&onClear&&<Button variant="ghost" size="sm" onClick={onClear}><X size={14}/> Clear filters</Button>}</div>;
 }
 export function DateFilter({from,to,onChange}:{from:string;to:string;onChange:(from:string,to:string)=>void}) {
-  const today=todayKarachi();
+  const today=todayKarachi(),yesterday=dayBefore(today);
   // Calendar periods throughout: a rolling seven-day window sat oddly beside
   // "This month", and the mobile app uses calendar weeks, so the two clients
   // now mean the same thing by each preset.
@@ -36,17 +41,18 @@ export function DateFilter({from,to,onChange}:{from:string;to:string;onChange:(f
   const week=start.toISOString().slice(0,10);
   const month=today.slice(0,7)+'-01';
   const year=today.slice(0,4)+'-01-01';
-  const preset=from===today&&to===today?'today':from===week&&to===today?'week':from===month&&to===today?'month'
+  const preset=from===today&&to===today?'today':from===yesterday&&to===yesterday?'yesterday':from===week&&to===today?'week':from===month&&to===today?'month'
     :from===year&&to===today?'year':from||to?'custom':'';
   return <div className="date-filter">
     <label className="ui-field">Date range<select value={preset} onChange={e=>{
       const option=e.target.value;
       if(option==='today')onChange(today,today);
+      if(option==='yesterday')onChange(yesterday,yesterday);
       if(option==='week')onChange(week,today);
       if(option==='month')onChange(month,today);
       if(option==='year')onChange(year,today);
       if(!option)onChange('','');
-    }}><option value="">All dates</option><option value="today">Today</option><option value="week">This week</option><option value="month">This month</option>
+    }}><option value="">All dates</option><option value="today">Today</option><option value="yesterday">Yesterday</option><option value="week">This week</option><option value="month">This month</option>
       <option value="year">This year</option>
       {preset==='custom'&&<option value="custom">Custom range</option>}
     </select></label>

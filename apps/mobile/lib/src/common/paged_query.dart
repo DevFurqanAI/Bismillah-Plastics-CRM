@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../api/api_client.dart';
+import 'business_date.dart';
 
 /// Accumulated state for an infinite-scrolling list backed by the API's
 /// page/pageSize pagination.
@@ -54,6 +55,22 @@ class PagedState<T> {
   );
 }
 
+/// A chosen filter: what the API is sent, and what the user sees.
+@immutable
+class FilterValue {
+  const FilterValue(this.value, this.label);
+
+  final String value;
+  final String label;
+
+  @override
+  bool operator ==(Object other) =>
+      other is FilterValue && other.value == value && other.label == label;
+
+  @override
+  int get hashCode => Object.hash(value, label);
+}
+
 /// Query parameters shared by every list endpoint.
 @immutable
 class ListQuery {
@@ -63,6 +80,8 @@ class ListQuery {
     this.sort = 'name',
     this.direction = 'asc',
     this.pageSize = 20,
+    this.period,
+    this.filters = const {},
   });
 
   final String search;
@@ -73,17 +92,32 @@ class ListQuery {
   final String direction;
   final int pageSize;
 
+  /// The days to list. Null is every day.
+  final Period? period;
+
+  /// Further filters by the API's name for them. Which ones a list offers is
+  /// its `ListFilters`, and those are pinned to the published contract.
+  final Map<String, FilterValue> filters;
+
+  int get filterCount => filters.length + (period == null ? 0 : 1);
+
+  ListQuery withoutFilters() => copyWith(period: () => null, filters: const {});
+
   ListQuery copyWith({
     String? search,
     String? status,
     String? sort,
     String? direction,
+    Period? Function()? period,
+    Map<String, FilterValue>? filters,
   }) => ListQuery(
     search: search ?? this.search,
     status: status ?? this.status,
     sort: sort ?? this.sort,
     direction: direction ?? this.direction,
     pageSize: pageSize,
+    period: period == null ? this.period : period(),
+    filters: filters ?? this.filters,
   );
 
   /// Builds the query string for one endpoint.
@@ -101,6 +135,11 @@ class ListQuery {
     if (allow.contains('status')) 'status': status,
     if (allow.contains('sort')) 'sort': sort,
     if (allow.contains('direction')) 'direction': direction,
+    if (period?.range case final range?) ...{
+      'from': range.from,
+      'to': range.to,
+    },
+    for (final MapEntry(:key, :value) in filters.entries) key: value.value,
   };
 
   /// GET /products, /customers, /suppliers
@@ -119,6 +158,9 @@ class ListQuery {
   /// GET /finished-stock — ordered by name, so a direction but no sort key.
   static const stock = {'search', 'status', 'direction'};
 
+  /// GET /materials/report — always in name order, for every material.
+  static const materialReport = {'search'};
+
   @override
   bool operator ==(Object other) =>
       other is ListQuery &&
@@ -126,8 +168,18 @@ class ListQuery {
       other.status == status &&
       other.sort == sort &&
       other.direction == direction &&
-      other.pageSize == pageSize;
+      other.pageSize == pageSize &&
+      other.period == period &&
+      mapEquals(other.filters, filters);
 
   @override
-  int get hashCode => Object.hash(search, status, sort, direction, pageSize);
+  int get hashCode => Object.hash(
+    search,
+    status,
+    sort,
+    direction,
+    pageSize,
+    period,
+    Object.hashAllUnordered(filters.keys),
+  );
 }

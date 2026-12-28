@@ -7,15 +7,17 @@
 //   Phone sells 12 at 100 less 50                    invoice 1,150, stock 38
 //   Browser receives 400 cash                 owed 750, cash 1,400, gross 430
 //   Phone reverses the payment, then the invoice  owed 0, cash 1,000, stock 50
-//   Phone buys 10 at 60 on credit, pays 200, makes 5, removes 3,
+//   Phone buys 10 kg of dana at 60 on credit, pays 200, makes 5 cans from
+//     2.5 kg, removes 3 cans,
 //     spends 100, moves 300 to the bank
-//                      stock 62, cash 400, bank 300, owed to the supplier 400
+//     recycles 20 kg of scrap into 18.125, makes 4 green cans from 3 + 2.25
+//         stock 52, dana 7.5, cash 400, bank 300, owed to the supplier 400
 //   Browser sells 10 at 100 on credit, takes 1,300 on account
-//                                                    stock 52, cash 1,700
+//                                                    stock 42, cash 1,700
 //   Phone allocates 1,000 of it (300 left), takes 4 back, 1 broken, and
-//     refunds 150 of the 400               stock 55, cash 1,550, credit 550
-//   Phone sends 7 of the 10 bought back: 420 against 400 owed
-//                                             stock 48, supplier advance 20
+//     refunds 150 of the 400               stock 45, cash 1,550, credit 550
+//   Phone sends 7 of the 10 kg back: 420 against 400 owed
+//                                             dana 0.5, supplier advance 20
 //   Sales 600, cost 6 x 60 = 360, loss 60, expenses 100            profit 80
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -28,8 +30,12 @@ test('phone and browser agree with each other and with the arithmetic', { skip: 
   const headers = await live.signIn(user, 'native');
   const act = actions(web), named = (path, body) => act.post(path, body);
   const phone = phase => runPhone(live.base, headers, phase);
-  const can = await named('/products', { name: 'Shared can', sellingPrice: '100', costPrice: '60' });
+  const can = await named('/products', { name: 'Shared can', variant: 'PURE', sellingPrice: '100', costPrice: '60' });
   await act.opening(can.id, 50);
+  await named('/products', { name: 'Green can', size: '5L', variant: 'RECYCLED' });
+  await act.material('PURE_DANA', { name: 'Shared dana' }); await act.material('RECYCLED_DANA_INTERNAL', { name: 'Shared own' });
+  await act.materialOpening((await act.material('SCRAP', { name: 'Shared scrap' })).id, '30');
+  await act.materialOpening((await act.material('RECYCLED_DANA_PURCHASED', { name: 'Market' })).id, '10');
   const register = (name, kind, openingBalance) => named('/erp/registers/accounts',
     { requestId: crypto.randomUUID(), name, kind, openingBalance, openingDate: '2026-01-01' });
   const cash = await register('Shared cash', 'CASH', '1000'), bank = await register('Shared bank', 'BANK', '0');
@@ -51,7 +57,7 @@ test('phone and browser agree with each other and with the arithmetic', { skip: 
   assert.equal(await balance('accounts', cash.id), 1000);
 
   await phone('3');
-  assert.equal(await stock(), 62);
+  assert.equal(await stock(), 52);
   assert.equal(await balance('accounts', cash.id), 400);
   assert.equal(await balance('accounts', bank.id), 300);
   const { financial, positions } = await act.summary();

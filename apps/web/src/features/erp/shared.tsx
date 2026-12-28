@@ -5,7 +5,7 @@ import { Printer, Download } from 'lucide-react';
 import { Button, Field, Notice, Panel, useNotification } from '../../components/ui';
 import { DataTable, Pagination, type Column, type RowDestination } from '../../components/DataTable';
 import { BusinessError } from '../masters/master-api';
-import { provesUnsaved } from '../../app/submissions';
+import { keptOnDevice, provesUnsaved } from '../../app/submissions';
 import { formatPkr } from '../masters/master-model';
 import { todayKarachi } from '../sales/sales-model';
 import { getSettings, type BusinessKind, type IssuedAs, type Meta } from './api';
@@ -21,7 +21,8 @@ export const kindLabels: Record<BusinessKind, string> = {
   WITHDRAWAL: 'Owner withdrawal', TRANSFER: 'Account transfer',
   SALE_RETURN: 'Sales return', PURCHASE_RETURN: 'Purchase return', CUSTOMER_REFUND: 'Customer refund', SUPPLIER_REFUND: 'Supplier refund',
   CUSTOMER_OPENING_CREDIT: 'Opening customer credit', SUPPLIER_OPENING_ADVANCE: 'Opening supplier advance',
-  ACCOUNT_OPENING_CORRECTION: 'Opening balance correction',
+  ACCOUNT_OPENING_CORRECTION: 'Opening balance correction', RECYCLING: 'Recycling',
+  MATERIAL_ADJUSTMENT: 'Material adjustment', MATERIAL_DAMAGE: 'Material damage', MATERIAL_COUNT: 'Material count',
 };
 const prefixes: Record<string, string> = {INVOICE: 'INV', PURCHASE: 'BILL', CUSTOMER_PAYMENT: 'REC', SUPPLIER_PAYMENT: 'VCH', SALE_RETURN: 'SRN', PURCHASE_RETURN: 'PRN',
   CUSTOMER_REFUND: 'RFD', SUPPLIER_REFUND: 'RFD'};
@@ -77,7 +78,8 @@ export function useSave<T>(submit: (body: object) => Promise<T>, done: (value: T
 export function SaveStatus({state}: {state: {message: string; fields: Record<string,string>; frozen?: object; busy: boolean; needsReload?: boolean}}) {
   return <>{state.message && <Notice tone="danger">{state.message}{Object.keys(state.fields).length > 0 && <ul className="field-errors">
     {Object.entries(state.fields).map(([key,value]) => <li key={key}>{key.replace(/([a-z])([A-Z])/g,'$1 $2')}: {value}</li>)}</ul>}</Notice>}
-    {state.frozen && !state.busy && <Notice tone="warning">{state.needsReload ? 'Save could not be confirmed. Check the record before submitting again.' : 'Save could not be confirmed. Retry the same submission with the button below, or leave it and finish it later from Unconfirmed entries.'}</Notice>}</>;
+    {state.frozen && !state.busy && <Notice tone="warning">{state.needsReload ? 'Save could not be confirmed. Check the record before submitting again.' : keptOnDevice() ? 'Save could not be confirmed. Retry the same submission with the button below, or leave it and finish it later from Unconfirmed entries.'
+      : 'Save could not be confirmed, and this browser refused to store the entry. Keep this page open and retry with the button below. If the page closes, look for the entry in the CRM before entering it again.'}</Notice>}</>;
 }
 
 export function Table<T extends {id:string},S extends string=string>({columns,rows,rowHref,rowLabel,onRowOpen,sort,onSort,direction,filtered,emptyTitle,emptyDescription,emptyAction}:{

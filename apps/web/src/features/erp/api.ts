@@ -1,4 +1,5 @@
 import { BusinessError, request } from '../masters/master-api.ts';
+import type { MaterialClass, Unit } from '../materials/material-model.ts';
 import { sendPosting } from '../../app/submissions.ts';
 
 export type Meta = {page: number; pageSize: number; total: number; totalPages: number};
@@ -28,7 +29,8 @@ export type Ref = {id: string; name: string; isActive: boolean; revision: number
 export type Account = Ref & {kind: 'BANK'|'CASH'; openingDate: string; openingBalance: string; details: string; balance?: string};
 export type Employee = Ref & {phone: string; address: string; designation: string; joiningDate: string; employmentType: string; notes: string};
 export type BusinessKind = 'PURCHASE'|'SUPPLIER_PAYMENT'|'CUSTOMER_PAYMENT'|'SUPPLIER_OPENING'|'CUSTOMER_OPENING'|'PRODUCTION'|'ADJUSTMENT'|'DAMAGE'|'EXPENSE'|'CONTRIBUTION'|'WITHDRAWAL'|'TRANSFER'
-  |'SALE_RETURN'|'PURCHASE_RETURN'|'CUSTOMER_REFUND'|'SUPPLIER_REFUND'|'CUSTOMER_OPENING_CREDIT'|'SUPPLIER_OPENING_ADVANCE'|'ACCOUNT_OPENING_CORRECTION';
+  |'SALE_RETURN'|'PURCHASE_RETURN'|'CUSTOMER_REFUND'|'SUPPLIER_REFUND'|'CUSTOMER_OPENING_CREDIT'|'SUPPLIER_OPENING_ADVANCE'|'ACCOUNT_OPENING_CORRECTION'
+  |'RECYCLING'|'MATERIAL_ADJUSTMENT'|'MATERIAL_DAMAGE'|'MATERIAL_COUNT';
 /// Business and party details as they were at posting. Null for documents from
 /// before they were kept.
 export type IssuedAs = {business: {name: string; address: string; phone: string; email: string; footer: string};
@@ -42,6 +44,9 @@ export type ReturnQuote = {subtotal: string; discount: string; charges: string; 
 export type Line = {id: string; productId: string; productName: string; quantity: number; rate: string; total: string; returned: number;
   unitCost: string|null; damagedQuantity?: number;
   costCorrections: {id:string;previousCost:string|null;correctedCost:string;reason:string;date:string}[]};
+/// A material bought, used, made or corrected, or a service on a bill.
+export type Supply = {id:string;materialId:string|null;category:{name:string}|null;description:string;classification:MaterialClass|null;unit:Unit|null;
+  quantity:string;rate:string;total:string;basis:'ENTERED'|'ESTIMATED'|'MEASURED'|'COUNTED';bookQuantity:string|null;countedQuantity:string|null;returned:string};
 export type Transaction = {
   id: string; number: number; kind: BusinessKind; state: 'DRAFT'|'POSTED'|'CANCELLED'; date: string; partyName: string;
   subtotal: string; discount: string; charges: string; amount: string; reference: string; notes: string; actorId: string;
@@ -50,7 +55,7 @@ export type Transaction = {
   effectiveStatus: string; acceptsPayment: boolean; reversible: boolean;
   customerId: string|null; invoice: {id: string; number: number}|null; source: Linked|null; available: string|null; issuedAs: IssuedAs;
   allocations: Allocation[]; settlements: Allocation[]; refunds: Child[]; returns: Child[]; returnStatus: 'NONE'|'PARTIAL'|'FULL'|null; acceptsReturn: boolean;
-  lines: Line[]; payments: {id: string; number: number; amount: string; reversesId: string|null}[];
+  lines: Line[]; supplies: Supply[]; payments: {id: string; number: number; amount: string; reversesId: string|null}[];
   outstanding: string|null; status: 'PAID'|'PARTIALLY_PAID'|'UNPAID'|null;
 };
 export type Settings = {name: string; phone: string; email: string; address: string; invoiceFooter: string; revision: number};

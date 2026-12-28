@@ -101,6 +101,8 @@ model Product {
   updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
   @@index([isActive, name])
   size String @default("") @db.VarChar(80)
+  /// Made from pure or recycled dana. Null when nobody has said yet.
+  variant ProductVariant?
   sellingPrice Decimal @default(0) @map("selling_price") @db.Decimal(14,2)
   costPrice Decimal? @map("cost_price") @db.Decimal(14,2)
   lowStockThreshold Int? @map("low_stock_threshold")
@@ -109,6 +111,7 @@ model Product {
   stockMovements StockMovement[]
   saleLines SaleLine[]
   businessLines BusinessLine[]
+  @@index([variant])
   @@map("products")
 }
 
@@ -150,6 +153,10 @@ model Supplier {
   @@map("suppliers")
 }
 
+enum ProductVariant {
+  PURE
+  RECYCLED
+}
 model CustomerPrice {
   customerId String @map("customer_id") @db.Uuid
   productId String @map("product_id") @db.Uuid
@@ -292,6 +299,95 @@ enum BusinessKind {
   CUSTOMER_OPENING_CREDIT
   SUPPLIER_OPENING_ADVANCE
   ACCOUNT_OPENING_CORRECTION
+  RECYCLING
+  MATERIAL_ADJUSTMENT
+  MATERIAL_DAMAGE
+  MATERIAL_COUNT
+}
+enum MaterialClass {
+  PURE_DANA
+  RECYCLED_DANA_PURCHASED
+  RECYCLED_DANA_INTERNAL
+  SCRAP
+  COLOUR
+  OTHER
+}
+enum MaterialUnit {
+  KG
+  G
+  L
+  PIECE
+  BAG
+  ROLL
+}
+
+/// What the factory buys, recycles and uses. Finished products are `Product`.
+model Material {
+  id String @id @default(uuid()) @db.Uuid
+  name String @db.VarChar(160)
+  classification MaterialClass
+  unit MaterialUnit
+  notes String @default("") @db.VarChar(1000)
+  lowStockThreshold Decimal? @map("low_stock_threshold") @db.Decimal(14,3)
+  /// The running total of the movements, written only together with one.
+  quantity Decimal @default(0) @db.Decimal(14,3)
+  isActive Boolean @default(true) @map("is_active")
+  revision Int @default(1)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+  movements MaterialMovement[]
+  lines SupplyLine[]
+  @@index([isActive, name])
+  @@map("materials")
+}
+model MaterialMovement {
+  id String @id @default(uuid()) @db.Uuid
+  materialId String @map("material_id") @db.Uuid
+  material Material @relation(fields:[materialId],references:[id],onDelete:Restrict)
+  transactionId String? @map("transaction_id") @db.Uuid
+  transaction BusinessTransaction? @relation(fields:[transactionId],references:[id],onDelete:Restrict)
+  requestId String? @unique @map("request_id") @db.Uuid
+  date DateTime @db.Date
+  kind String @db.VarChar(16)
+  quantity Decimal @db.Decimal(14,3)
+  notes String @default("") @db.VarChar(500)
+  actorId String @map("actor_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  @@index([materialId,date])
+  @@index([transactionId])
+  @@map("material_movements")
+}
+/// A material a transaction bought, used, made or corrected, or a service or
+/// unstocked supply on a bill. Finished products are on `BusinessLine`.
+model SupplyLine {
+  id String @id @default(uuid()) @db.Uuid
+  transactionId String @map("transaction_id") @db.Uuid
+  transaction BusinessTransaction @relation(fields:[transactionId],references:[id],onDelete:Restrict)
+  position Int
+  materialId String? @map("material_id") @db.Uuid
+  material Material? @relation(fields:[materialId],references:[id],onDelete:Restrict)
+  categoryId String? @map("category_id") @db.Uuid
+  category ExpenseCategory? @relation(fields:[categoryId],references:[id],onDelete:Restrict)
+  description String @db.VarChar(160)
+  classification MaterialClass?
+  unit MaterialUnit?
+  quantity Decimal @db.Decimal(14,3)
+  rate Decimal @default(0) @db.Decimal(14,2)
+  total Decimal @default(0) @db.Decimal(14,2)
+  discount Decimal @default(0) @db.Decimal(14,2)
+  charges Decimal @default(0) @db.Decimal(14,2)
+  basis String @default("ENTERED") @db.VarChar(10)
+  bookQuantity Decimal? @map("book_quantity") @db.Decimal(14,3)
+  countedQuantity Decimal? @map("counted_quantity") @db.Decimal(14,3)
+  purchaseLineId String? @map("purchase_line_id") @db.Uuid
+  purchaseLine SupplyLine? @relation("ReturnedSupply",fields:[purchaseLineId],references:[id],onDelete:Restrict)
+  returnLines SupplyLine[] @relation("ReturnedSupply")
+  @@unique([transactionId,position])
+  @@unique([transactionId,materialId])
+  @@index([materialId])
+  @@index([categoryId])
+  @@index([purchaseLineId])
+  @@map("supply_lines")
 }
 enum PostingState {
   DRAFT
@@ -342,6 +438,7 @@ model ExpenseCategory {
   isActive Boolean @default(true) @map("is_active")
   revision Int @default(1)
   expenses BusinessTransaction[]
+  supplies SupplyLine[]
   @@map("expense_categories")
 }
 
@@ -381,7 +478,9 @@ model BusinessTransaction {
   reverses BusinessTransaction? @relation("Reversal",fields:[reversesId],references:[id],onDelete:Restrict)
   reversal BusinessTransaction? @relation("Reversal")
   lines BusinessLine[]
+  supplies SupplyLine[]
   movements StockMovement[]
+  materialMovements MaterialMovement[]
   /// The invoice a sales return came from.
   invoiceId String? @map("invoice_id") @db.Uuid
   invoice SaleInvoice? @relation(fields:[invoiceId],references:[id],onDelete:Restrict)

@@ -48,13 +48,18 @@ class InvoiceListScreen extends ConsumerWidget {
         ),
         AsyncData(:final value) => PagedListView<Invoice>(
           state: value,
-          filtered: query.search.isNotEmpty || filter != InvoiceFilter.all,
+          filtered:
+              query.search.isNotEmpty ||
+              query.filterCount > 0 ||
+              filter != InvoiceFilter.all,
           header: Column(
             children: [
               ListFilterBar(
                 query: query,
                 searchHint: 'Search customer, notes or number…',
                 showStatusFilter: false,
+                total: value.total,
+                filters: invoiceFilters,
                 onChanged: ref.read(invoiceQueryProvider.notifier).update,
               ),
               SizedBox(

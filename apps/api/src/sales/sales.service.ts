@@ -3,6 +3,8 @@ import { Injectable } from '@nestjs/common';
 import type { Prisma } from '../generated/prisma/client.js';
 import { DatabaseService } from '../database/database.service.js';
 import { formatMoney, parseMoney } from '../common/utils/money.js';
+import { variantWhere } from '../masters/master.service.js';
+import { productIds, productLabel } from '../common/utils/search.js';
 import { paginated, paginationOffset, single } from '../common/pagination/pagination.js';
 import { active, checkAccount, conflict, day, documentStatus, found, issuedAs, lockedProduct as lockProduct, moveStock, paymentAccount, post, totals, type Tx } from '../erp/posting.js';
 import { childDetail, moneyOf, returnedOf, returnStatus, standingReturns, viewAllocation, viewChildren } from '../erp/settlement.js';
@@ -65,21 +67,22 @@ export class SalesService {
  constructor(private readonly database: DatabaseService) {}
  private db() { return this.database.requireClient(); }
  async prices(customerId:string,q:PriceQuery){const db=this.db(),where={customerId,rate:{not:null},
-  product:q.search?{name:{contains:literalSearch(q.search),mode:'insensitive' as const}}:undefined};const [rows,total]=await db.$transaction([db.customerPrice.findMany({where,include:{product:{select:{id:true,name:true,isActive:true}}},orderBy:{productId:'asc'},...paginationOffset(q)}),db.customerPrice.count({where})],{isolationLevel:'RepeatableRead'});return paginated(rows,q,total);}
+  productId:q.search?{in:await productIds(db,q.search)}:undefined};const [rows,total]=await db.$transaction([db.customerPrice.findMany({where,include:{product:{select:{id:true,name:true,size:true,variant:true,isActive:true}}},orderBy:{productId:'asc'},...paginationOffset(q)}),db.customerPrice.count({where})],{isolationLevel:'RepeatableRead'});return paginated(rows,q,total);}
  async price(customerId:string,productId:string){return single(await this.db().customerPrice.findFirst({where:{customerId,productId,rate:{not:null}}}));}
- async savePrice(input:PriceInput){return this.db().$transaction(async tx=>{
+ async savePrice(input:PriceInput,actorId:string){return this.db().$transaction(async tx=>{
   active(await lockCustomer(tx,input.customerId));active(await lockProduct(tx,input.productId));
   const key={customerId:input.customerId,productId:input.productId};const where={customerId_productId:key};
   const prior=await tx.customerPrice.findUnique({where});
   if((prior?.rate ? prior.revision : 0)!==input.expectedRevision)conflict('STALE_RECORD','Price has changed; reload before saving.');
+  await tx.businessAudit.create({data:{actorId,subjectId:input.customerId,action:'CUSTOMER_PRICE_SET'}});
   return single(prior?await tx.customerPrice.update({where,data:{rate:input.rate,revision:{increment:1}}}):await tx.customerPrice.create({data:{...key,rate:input.rate}}));
  });}
  async stocks(q:StockQuery) {
   const db=this.db();
   const where={isActive:q.status==='all'?undefined:q.status==='active',
-    name:q.search?{contains:literalSearch(q.search),mode:'insensitive' as const}:undefined};
+    ...variantWhere(q.variant),id:q.search?{in:await productIds(db,q.search)}:undefined};
   const [rows,total]=await db.$transaction([
-    db.product.findMany({where,select:{id:true,name:true,isActive:true,lowStockThreshold:true,stock:{select:{quantity:true}}},
+    db.product.findMany({where,select:{id:true,name:true,size:true,variant:true,isActive:true,lowStockThreshold:true,stock:{select:{quantity:true}}},
       orderBy:[{name:q.direction},{id:'asc'}],...paginationOffset(q)}),
     db.product.count({where}),
   ],{isolationLevel:'RepeatableRead'});
@@ -133,9 +136,9 @@ export class SalesService {
     const items = [];
     for (const line of [...input.lines].sort((a,b) => a.productId.localeCompare(b.productId))) {
       const p = active(await lockProduct(tx, line.productId));
-      items.push({...line, productName: p.name, total: formatMoney(parseMoney(line.rate) * BigInt(line.quantity))});
+      items.push({...line, productName: productLabel(p), total: formatMoney(parseMoney(line.rate) * BigInt(line.quantity))});
     }
-    const {subtotal, discount, charges, amount} = totals(input.lines, input.discount, input.charges);
+    const {subtotal, discount, charges, amount} = totals(input.lines.map(line => BigInt(line.quantity) * parseMoney(line.rate)), input.discount, input.charges);
     const invoice = await tx.saleInvoice.create({data: {requestId: input.requestId, customerId: customer.id,
       customerName: customer.name, state: 'DRAFT', date: day(input.date), subtotal, discount, charges,
       total: amount, notes: input.notes, actorId, lines: {create: items}}});

@@ -59,6 +59,7 @@ class CustomerPricesScreen extends ConsumerWidget {
           onLoadMore: controller.loadMore,
           itemBuilder: (context, price) => ListTile(
             title: Text(price.productName),
+            subtitle: price.about.isEmpty ? null : Text(price.about),
             trailing: Text(
               Money.format(price.rate),
               style: const TextStyle(fontWeight: FontWeight.w600),

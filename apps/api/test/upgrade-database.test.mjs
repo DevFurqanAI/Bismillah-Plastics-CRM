@@ -3,6 +3,7 @@
 // in, so it runs only under scripts/isolated-db-tests.mjs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import pg from 'pg';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { cpSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
@@ -17,9 +18,12 @@ import { today } from './live-harness.mjs';
 
 const { BP_API_DIR: api, BP_TEST_CLUSTER_PORT: port } = process.env;
 test('a populated legacy database upgrades intact and stays correct in use', { skip: !port && 'run through npm run test:db:isolated' }, async () => {
-  const admin = createDatabaseClient(`postgresql://bp_test:local@127.0.0.1:${port}/bp_crm_auth_test?schema=public`);
-  await admin.$executeRawUnsafe('CREATE DATABASE bp_crm_upgrade_test');
-  await admin.$disconnect();
+  // Not the application's client: its 2 second limit is for queries, and copying
+  // a database can take longer while the other clusters are busy.
+  const admin = new pg.Client({ connectionString: `postgresql://bp_test:local@127.0.0.1:${port}/bp_crm_auth_test` });
+  await admin.connect();
+  await admin.query('CREATE DATABASE bp_crm_upgrade_test');
+  await admin.end();
   const url = `postgresql://bp_test:local@127.0.0.1:${port}/bp_crm_upgrade_test?schema=public`;
   const all = readdirSync(join(api, 'prisma/migrations')).filter(name => /^\d/.test(name)).sort();
   // The schema stays inside the repository; only the migration history differs.
@@ -72,6 +76,13 @@ test('a populated legacy database upgrades intact and stays correct in use', { s
       await run(`INSERT INTO stock_movements (id,product_id,transaction_id,date,kind,quantity,actor_id) VALUES ('${randomUUID()}','${product}','${id}','2026-06-05','${kind}',${quantity},'${user}')`);
     }
     await run(`UPDATE finished_stock SET quantity = quantity + 1`);
+    // Another product, made when nobody recorded what it was made from.
+    const [basket, made] = [randomUUID(), randomUUID()];
+    await run(`INSERT INTO products (id,name) VALUES ('${basket}','Old basket')`);
+    await entry(made, 'PRODUCTION', 0, 'notes', `''`);
+    await run(`INSERT INTO business_lines (id,transaction_id,product_id,product_name,quantity,rate,total) VALUES ('${randomUUID()}','${made}','${basket}','Old basket',4,0,0)`);
+    await run(`INSERT INTO stock_movements (id,product_id,transaction_id,date,kind,quantity,actor_id) VALUES ('${randomUUID()}','${basket}','${made}','2026-06-05','PRODUCTION',4,'${user}')`);
+    await run(`INSERT INTO finished_stock (product_id,quantity) VALUES ('${basket}',4)`);
     const ledgers = () => db.$queryRawUnsafe(`SELECT 'p' v, coalesce(customer_id,supplier_id)::text k, sum(amount)::text a FROM party_entries GROUP BY 2 UNION ALL SELECT 'a', account_id::text, sum(amount)::text FROM account_entries GROUP BY 2 ORDER BY 1,2`);
     const booked = await ledgers();
 
@@ -84,7 +95,7 @@ test('a populated legacy database upgrades intact and stays correct in use', { s
     assert.deepEqual([price.rate, Number(price.legacyBundleRate)], [null, 600], 'a bundle rate is never reused as a unit rate');
 
     const service = { requireClient: () => db }, sales = new SalesService(service), erp = new ErpService(service), reports = new ReportsController(service);
-    const stock = async () => (await db.finishedStock.findFirst()).quantity;
+    const stock = async () => (await db.finishedStock.findUnique({ where: { productId: product } })).quantity;
     const { data: old } = await sales.invoice(invoice);
     assert.deepEqual([old.lines[0].quantity, old.lines[0].cansPerBundle, old.lines[0].units], [2, 6, 12]);
     assert.deepEqual([Number(old.lines[0].rate), Number(old.total), old.outstanding, old.effectiveStatus], [600, 1200, '700.00', 'PARTIALLY_PAID']);
@@ -131,7 +142,15 @@ test('a populated legacy database upgrades intact and stays correct in use', { s
     const { data: movements } = await sales.movements(product, { page: 1, pageSize: 20 });
     assert.deepEqual(movements.map(row => row.units).filter(units => Math.abs(units) > 3), [12, -12, 60]);
     const { data: now } = await reports.summary({});
-    assert.deepEqual([Number(now.stock.quantity), now.positions.invoiceCount, Number(now.positions.receivable), Number(now.positions.customerUnallocated)], [61, 0, 0, 300]);
+    assert.deepEqual([Number(now.stock.quantity), now.positions.invoiceCount, Number(now.positions.receivable), Number(now.positions.customerUnallocated)], [65, 0, 0, 300]);
+
+    // Production from before materials is kept, readable and reversible, and its
+    // product can be classified once although it has history.
+    assert.deepEqual([(await get(made)).supplies, (await db.product.findUnique({ where: { id: basket } })).variant, await db.material.count()], [[], null, 0]);
+    await db.product.update({ where: { id: basket }, data: { variant: 'PURE' } });
+    await assert.rejects(db.product.update({ where: { id: basket }, data: { variant: 'RECYCLED' } }), /product_variant_is_fixed|history/);
+    await erp.reverse(made, undo(), user);
+    assert.equal((await db.finishedStock.findUnique({ where: { productId: basket } })).quantity, 0);
 
     // The rules added as NOT VALID also hold for this history.
     for (const { table, name } of await db.$queryRaw`SELECT conrelid::regclass::text AS table, conname AS name FROM pg_constraint WHERE NOT convalidated`) {

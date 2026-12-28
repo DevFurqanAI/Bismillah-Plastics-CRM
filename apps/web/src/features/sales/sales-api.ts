@@ -2,9 +2,10 @@ import { BusinessError } from '../masters/master-api.ts';
 import { page, resource, type Allocation, type Child, type IssuedAs, type Line as BaseLine } from '../erp/api.ts';
 import { apiQuery } from '../../app/query-contract.ts';
 
+import type { Variant } from '../masters/master-model.ts';
 export type Price = {customerId: string; productId: string; rate: string; revision: number;
-  product: {id: string; name: string; isActive: boolean}};
-export type Stock = {id: string; name: string; isActive: boolean; lowStockThreshold: number|null; stock: null|{quantity: number}};
+  product: {id: string; name: string; size: string; variant: Variant|null; isActive: boolean}};
+export type Stock = {id: string; name: string; size: string; variant: Variant|null; isActive: boolean; lowStockThreshold: number|null; stock: null|{quantity: number}};
 export type Movement = {id: string; productId: string; date: string; kind: string; quantity: number; cansPerBundle: number|null;
   notes: string; invoiceId: string|null; transactionId: string|null; actorId: string; actorName: string|null; createdAt: string};
 export type Invoice = {id: string; number: number; customerId: string; customerName: string; date: string; total: string;
@@ -41,7 +42,7 @@ export const listPrices = (customerId:string, number:number, signal?:AbortSignal
 export const savePrice = (body:object) => resource<Price>('/sales/prices','PUT',body);
 export const getPrice = (customerId:string,productId:string,signal?:AbortSignal) =>
   resource<Pick<Price,'customerId'|'productId'|'rate'|'revision'>|null>('/sales/prices/'+id(customerId)+'/'+id(productId),'GET',undefined,signal);
-export const listStocks = (number:number, size:number, signal?:AbortSignal, filters?:{search:string;status:string;direction:string}) => page<Stock>('/finished-stock'+apiQuery('/finished-stock',{page:number,pageSize:size,...filters}),signal);
+export const listStocks = (number:number, size:number, signal?:AbortSignal, filters?:{search:string;status:string;variant:string;direction:string}) => page<Stock>('/finished-stock'+apiQuery('/finished-stock',{page:number,pageSize:size,...filters}),signal);
 export const listMovements = (productId:string, number:number, size:number, signal?:AbortSignal, range?:{from:string;to:string}) =>
   page<Movement>('/finished-stock/'+id(productId)+'/movements'+apiQuery('/finished-stock/movements',{page:number,pageSize:size,...range}),signal);
 export const postOpening = (body:object) => resource<Movement>('/finished-stock/opening','POST',body);

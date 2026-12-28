@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../api/api_client.dart';
 import '../../masters/master_models.dart';
+import '../../materials/material_models.dart';
 import '../../masters/master_repository.dart';
 import '../../registers/register_models.dart';
 import '../../registers/register_repository.dart';
@@ -15,7 +16,14 @@ import 'async_view.dart';
 /// A chosen record: its id, the name to display, and what tells it apart from
 /// others of the same name.
 class PickedRecord {
-  const PickedRecord(this.id, this.name, {this.detail = '', this.rate});
+  const PickedRecord(
+    this.id,
+    this.name, {
+    this.detail = '',
+    this.rate,
+    this.unit,
+    this.variant,
+  });
 
   final String id;
   final String name;
@@ -23,6 +31,12 @@ class PickedRecord {
 
   /// A product's standard selling price, as the API writes it.
   final String? rate;
+
+  /// What a material is weighed or counted in.
+  final MaterialUnit? unit;
+
+  /// Which dana a product is made from, once somebody has said.
+  final ProductVariant? variant;
 }
 
 /// Loads one page of choices.
@@ -121,6 +135,7 @@ class RecordPickerField extends StatelessWidget {
     required this.value,
     required this.onChanged,
     this.optional = false,
+    this.includeInactive = false,
     this.enabled = true,
     this.errorText,
   });
@@ -130,6 +145,9 @@ class RecordPickerField extends StatelessWidget {
   final PickedRecord? value;
   final ValueChanged<PickedRecord?> onChanged;
   final bool optional;
+
+  /// For filters: an inactive record still has a history to look through.
+  final bool includeInactive;
   final bool enabled;
   final String? errorText;
 
@@ -145,13 +163,21 @@ class RecordPickerField extends StatelessWidget {
     load: (ref, search, page) async {
       final found = await ref
           .read(masterRepositoryProvider)
-          .list(kind, ListQuery(search: search), page);
+          .list(
+            kind,
+            ListQuery(
+              search: search,
+              status: includeInactive ? 'all' : 'active',
+            ),
+            page,
+          );
       return found.map(
         (row) => switch (row) {
           Product() => PickedRecord(
             row.id,
-            row.name,
+            row.label,
             detail: row.size,
+            variant: row.variant,
             rate: Money.toRequest(row.sellingPrice),
           ),
           Party() => PickedRecord(
@@ -178,6 +204,7 @@ class RegisterPickerField extends StatelessWidget {
     required this.value,
     required this.onChanged,
     this.optional = false,
+    this.includeInactive = false,
     this.enabled = true,
   });
 
@@ -186,6 +213,9 @@ class RegisterPickerField extends StatelessWidget {
   final PickedRecord? value;
   final ValueChanged<PickedRecord?> onChanged;
   final bool optional;
+
+  /// For filters: an inactive record still has a history to look through.
+  final bool includeInactive;
   final bool enabled;
 
   @override
@@ -199,7 +229,14 @@ class RegisterPickerField extends StatelessWidget {
     load: (ref, search, page) async {
       final found = await ref
           .read(registerRepositoryProvider)
-          .list(kind, ListQuery(search: search), page);
+          .list(
+            kind,
+            ListQuery(
+              search: search,
+              status: includeInactive ? 'all' : 'active',
+            ),
+            page,
+          );
       return found.map(
         (row) => PickedRecord(
           row.id,

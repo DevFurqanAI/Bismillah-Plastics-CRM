@@ -2,6 +2,7 @@ import 'package:decimal/decimal.dart';
 
 import '../common/business_date.dart';
 import '../common/money.dart';
+import '../materials/material_models.dart';
 
 /// Profit and loss for the selected range.
 ///
@@ -15,6 +16,7 @@ class FinancialSummary {
     required this.discounts,
     required this.purchases,
     required this.expenses,
+    this.billed,
     required this.cogs,
     required this.gross,
     required this.net,
@@ -29,6 +31,9 @@ class FinancialSummary {
   final Decimal discounts;
   final Decimal purchases;
   final Decimal expenses;
+
+  /// The part of [expenses] that came on purchase bills, as services.
+  final Decimal? billed;
   final Decimal? cogs;
   final Decimal? gross;
   final Decimal? net;
@@ -49,6 +54,7 @@ class FinancialSummary {
         discounts: Money.parse(json['discounts']),
         purchases: Money.parse(json['purchases']),
         expenses: Money.parse(json['expenses']),
+        billed: Money.parseNullable(json['billedExpenses']),
         cogs: Money.parseNullable(json['cogs']),
         gross: Money.parseNullable(json['gross']),
         net: Money.parseNullable(json['net']),
@@ -66,6 +72,8 @@ class PositionSummary {
     required this.payable,
     required this.customerCredits,
     required this.supplierAdvances,
+    this.customerUnallocated,
+    this.supplierUnallocated,
     required this.cash,
     required this.bank,
     required this.invoiceCount,
@@ -76,6 +84,10 @@ class PositionSummary {
   final Decimal payable;
   final Decimal customerCredits;
   final Decimal supplierAdvances;
+
+  /// Payments and credits not yet set against a document.
+  final Decimal? customerUnallocated;
+  final Decimal? supplierUnallocated;
   final Decimal cash;
   final Decimal bank;
 
@@ -91,6 +103,8 @@ class PositionSummary {
         payable: Money.parse(json['payable']),
         customerCredits: Money.parse(json['customerCredits']),
         supplierAdvances: Money.parse(json['supplierAdvances']),
+        customerUnallocated: Money.parseNullable(json['customerUnallocated']),
+        supplierUnallocated: Money.parseNullable(json['supplierUnallocated']),
         cash: Money.parse(json['cash']),
         bank: Money.parse(json['bank']),
         invoiceCount: wholeNumber(json['invoiceCount']),
@@ -143,6 +157,31 @@ class LowStockItem {
   );
 }
 
+/// A material at or below its threshold, in its own unit.
+class LowMaterial {
+  const LowMaterial(
+    this.id,
+    this.name,
+    this.unit,
+    this.quantity,
+    this.threshold,
+  );
+
+  final String id;
+  final String name;
+  final MaterialUnit unit;
+  final Decimal quantity;
+  final Decimal threshold;
+
+  factory LowMaterial.fromJson(Map<String, dynamic> json) => LowMaterial(
+    json['id'] as String? ?? '',
+    json['name'] as String? ?? '',
+    MaterialUnit.fromWire(json['unit']),
+    Money.parse(json['quantity']),
+    Money.parse(json['threshold']),
+  );
+}
+
 /// One day of activity for the trend chart.
 class TrendPoint {
   const TrendPoint({
@@ -189,6 +228,7 @@ class DashboardSummary {
     required this.positions,
     required this.stock,
     required this.lowStock,
+    this.lowMaterials = const [],
     required this.trend,
     required this.expenses,
     required this.cashFlow,
@@ -200,6 +240,7 @@ class DashboardSummary {
   final PositionSummary positions;
   final StockSummary stock;
   final List<LowStockItem> lowStock;
+  final List<LowMaterial> lowMaterials;
   final List<TrendPoint> trend;
   final List<LabelledAmount> expenses;
   final List<LabelledAmount> cashFlow;
@@ -211,7 +252,13 @@ class DashboardSummary {
       financial.sales == Decimal.zero &&
       financial.purchases == Decimal.zero &&
       positions.invoiceCount == 0 &&
-      positions.billCount == 0;
+      positions.billCount == 0 &&
+      // A quiet day is not an empty business.
+      positions.cash == Decimal.zero &&
+      positions.bank == Decimal.zero &&
+      positions.receivable == Decimal.zero &&
+      positions.payable == Decimal.zero &&
+      stock.quantity == 0;
 
   factory DashboardSummary.fromJson(Map<String, dynamic> json) {
     List<T> list<T>(String key, T Function(Map<String, dynamic>) parse) {
@@ -232,6 +279,7 @@ class DashboardSummary {
       positions: PositionSummary.fromJson(section('positions')),
       stock: StockSummary.fromJson(section('stock')),
       lowStock: list('lowStock', LowStockItem.fromJson),
+      lowMaterials: list('lowMaterials', LowMaterial.fromJson),
       trend: list('trend', TrendPoint.fromJson),
       expenses: list('expenses', LabelledAmount.fromJson),
       cashFlow: list('cashFlow', LabelledAmount.fromJson),
