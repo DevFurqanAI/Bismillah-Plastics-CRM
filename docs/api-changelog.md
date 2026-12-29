@@ -15,6 +15,11 @@
 - **Header**: `X-BP-Features: settlement,materials`. Without `materials`, business operations answer 426 once a material exists.
 - Names on documents and reports end in "(Pure)" or "(Recycled)" unless the product's name already says so.
 
+## 1.2.0, charts
+
+- `GET /erp/reports/summary` also returns `series`: the figures of `financial` by day, or by month for periods over 46 days. Only an addition. Deploy the API before the web app, which needs it;
+  the phone app leaves the charts out when it is missing.
+
 ## 1.2.0, review of 28 December
 
 - `POST /erp/registers/employees` and `/expense-categories` accept an optional `requestId`, as customers do. An API without this change answers 400 to it.

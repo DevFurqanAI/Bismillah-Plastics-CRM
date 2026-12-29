@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Search, X } from 'lucide-react';
 import { dayBefore, todayKarachi } from '../features/sales/sales-model';
-import { Button, Field } from './ui';
+import { Button, DateInput, Field } from './ui';
 
 /// Pure and recycled cans are stocked, priced and sold separately.
 export function VariantFilter({value,onChange}: {value:string;onChange:(value:string)=>void}) {
@@ -56,8 +56,8 @@ export function DateFilter({from,to,onChange}:{from:string;to:string;onChange:(f
       <option value="year">This year</option>
       {preset==='custom'&&<option value="custom">Custom range</option>}
     </select></label>
-    <Field label="From" type="date" max={to||today} value={from} onChange={e=>onChange(e.target.value,to&&to<e.target.value?'':to)}/>
-    <Field label="Through" type="date" min={from||undefined} max={today} value={to} onChange={e=>onChange(from&&from>e.target.value?'':from,e.target.value)}/>
+    <DateInput label="From" max={to||today} value={from} onChange={day=>onChange(day,to&&to<day?'':to)}/>
+    <DateInput label="Through" min={from||undefined} max={today} value={to} onChange={day=>onChange(day&&from>day?'':from,day)}/>
   </div>;
 }
 

@@ -279,9 +279,30 @@ void main() {
     expect(field('Email'), findsNothing, reason: 'offline is not signed out');
     await control('up');
     await start();
+    // The balances are below the charts, and are only built when scrolled to.
+    await see(find.text('Performance'));
+    await tester.scrollUntilVisible(
+      find.textContaining('170,800'),
+      200,
+      scrollable: find
+          .byWidgetPredicate(
+            (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+          )
+          .first,
+    );
     await see(find.textContaining('170,800'), 'closing cash');
     await see(find.textContaining('345,500'), 'closing bank');
     await step('dashboard shows closing cash and bank');
+
+    await tap(find.byTooltip('Open navigation menu'));
+    await see(find.byType(Drawer));
+    await control('back');
+    // It slides away. Had Back left the app instead, it would stay open.
+    for (var i = 0; i < 50 && find.byType(Drawer).evaluate().isNotEmpty; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.byType(Drawer), findsNothing);
+    await step('Back closes the menu');
 
     await open('Customer ledgers');
     await tap(find.textContaining('Chenab Stores'));

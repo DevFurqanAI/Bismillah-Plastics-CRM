@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../business_date.dart';
+import 'date_field.dart';
 
 /// Chooses the days a screen covers: a preset, or any two dates.
 ///
@@ -27,6 +28,10 @@ class PeriodChips extends StatelessWidget {
     final current = value?.range;
     final picked = await showDateRangePicker(
       context: context,
+      calendarDelegate: const BusinessCalendar(),
+      fieldStartHintText: BusinessCalendar.hint,
+      fieldEndHintText: BusinessCalendar.hint,
+      keyboardType: TextInputType.text,
       firstDate: DateTime(2000),
       lastDate: BusinessDate.calendar(BusinessDate.today()),
       initialDateRange: current == null

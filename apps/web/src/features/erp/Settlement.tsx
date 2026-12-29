@@ -5,7 +5,7 @@ import { cents, decimal, quantity, todayKarachi } from '../sales/sales-model';
 import { amount, amountText, measure, positiveAmount, unitLabels, type Unit } from '../materials/material-model';
 import { page, resource, type Allocation, type Child, type OpenItems, type OpenItem, type ReturnQuote, type Transaction } from './api';
 import { apiQuery } from '../../app/query-contract';
-import { DateField, Notes, Pager, Picker, Result, SaveStatus, Table, isoDay, kindPrefix, labelKind, money, useLoad, useSave } from './shared';
+import { DateField, Notes, Pager, Picker, Result, SaveStatus, Table, showDay, kindPrefix, labelKind, money, useLoad, useSave } from './shared';
 
 type Scope = 'customers'|'suppliers';
 const itemKind = (kind:string)=>kind==='INVOICE'?'Sales invoice':labelKind(kind);
@@ -22,9 +22,9 @@ export function Allocations({rows,side,done}: {rows:Allocation[];side:'target'|'
   return <Panel title={side==='target'?'Allocated to':'Settled by payments and credits'}>
     <Table rows={rows} columns={[
       {key:'reference',label:side==='target'?'Document':'Payment or credit',render:r=><ActionLink size="sm" to={itemLink(r[side])}>{itemReference(r[side])}</ActionLink>},
-      {key:'kind',label:'Type',render:r=>itemKind(r[side].kind)},{key:'date',label:'Date',render:r=>isoDay(r.date)},
+      {key:'kind',label:'Type',render:r=>itemKind(r[side].kind)},{key:'date',label:'Date',render:r=>showDay(r.date)},
       {key:'amount',label:'Amount',render:r=>money(r.amount)},
-      {key:'status',label:'Status',render:r=>r.releasedOn?'Removed '+isoDay(r.releasedOn)+(r.releaseReason?': '+r.releaseReason:'')
+      {key:'status',label:'Status',render:r=>r.releasedOn?'Removed '+showDay(r.releasedOn)+(r.releaseReason?': '+r.releaseReason:'')
         :<Button size="sm" variant="secondary" onClick={()=>remove(r)}>Remove</Button>},
     ]}/>
     {removing&&<ReleaseDialog key={removing.id} row={removing} close={()=>remove(undefined)} done={done}/>}
@@ -71,7 +71,7 @@ export function AllocateForm({row,done}: {row:Transaction;done:()=>void}) {
       :<form data-unsaved={entries.length>0||undefined} onSubmit={e=>{e.preventDefault();void state.save(build);}}><fieldset disabled={state.locked}>
         <Table rows={result.data} columns={[
           {key:'reference',label:'Document',render:r=><ActionLink size="sm" to={itemLink(r)}>{itemReference(r)}</ActionLink>},
-          {key:'kind',label:'Type',render:r=>itemKind(r.kind)},{key:'date',label:'Date',render:r=>r.date},
+          {key:'kind',label:'Type',render:r=>itemKind(r.kind)},{key:'date',label:'Date',render:r=>showDay(r.date)},
           {key:'outstanding',label:'Outstanding',render:r=>money(r.remaining)},
           {key:'amount',label:'Allocate (PKR)',render:r=><input aria-label={'Amount for '+itemReference(r)} inputMode="decimal" value={chosen[r.id]?.amount??''}
             onChange={e=>choose({...chosen,[r.id]:{item:r,amount:e.target.value}})}/>},
@@ -92,7 +92,7 @@ export function PartyPosition({scope,id}: {scope:Scope;id:string}) {
       <div><dt>{customer?'Unallocated customer credit':'Unallocated supplier advance'}</dt><dd>{money(result.unallocated)}</dd></div></dl>
     {result.meta.total>0&&<><p>Open one of these to allocate or refund it.</p><Table rows={result.data} rowHref={itemLink} columns={[
       {key:'reference',label:'Payment or credit',render:itemReference},{key:'kind',label:'Type',render:r=>itemKind(r.kind)},
-      {key:'date',label:'Date',render:r=>r.date},{key:'amount',label:'Amount',render:r=>money(r.amount)},{key:'remaining',label:'Unallocated',render:r=>money(r.remaining)},
+      {key:'date',label:'Date',render:r=>showDay(r.date)},{key:'amount',label:'Amount',render:r=>money(r.amount)},{key:'remaining',label:'Unallocated',render:r=>money(r.remaining)},
     ]}/><Pager meta={result.meta} change={setNumber}/></>}</>}</Result></Panel>;
 }
 
@@ -107,10 +107,10 @@ export function CostCorrection({row,done}: {row:Transaction;done:()=>void}) {
     return {requestId:crypto.randomUUID(),unitCost:decimal(cents(cost)),notes};
   }
   return <Panel title={made.length?'Cost supplied later':'Supply the missing cost'}>
-    {made.length>0&&<Table rows={made} columns={[{key:'date',label:'Entered',render:r=>isoDay(r.date)},
+    {made.length>0&&<Table rows={made} columns={[{key:'date',label:'Entered',render:r=>showDay(r.date)},
       {key:'previous',label:'Before',render:r=>r.previousCost===null?'Unknown':money(r.previousCost)},
       {key:'corrected',label:'Unit cost',render:r=>money(r.correctedCost)},{key:'reason',label:'Reason',render:r=>r.reason}]}/>}
-    <p>{made.length?'Enter another only to correct a mistake. The last one counts.':'No cost was saved with this damage, so its loss and the net profit of that period are unavailable. Enter what one unit cost on '+isoDay(row.date)+', from a bill or your records.'}</p>
+    <p>{made.length?'Enter another only to correct a mistake. The last one counts.':'No cost was saved with this damage, so its loss and the net profit of that period are unavailable. Enter what one unit cost on '+showDay(row.date)+', from a bill or your records.'}</p>
     <form data-unsaved={Boolean(cost||notes)||undefined} onSubmit={e=>{e.preventDefault();void state.save(build);}}>
       <fieldset className="form-grid" disabled={state.locked}><Field label="Unit cost at that time (PKR)" inputMode="decimal" required value={cost} onChange={e=>setCost(e.target.value)}/>
         <Notes label="Reason" required value={notes} onChange={setNotes}/></fieldset>
@@ -120,7 +120,7 @@ export function CostCorrection({row,done}: {row:Transaction;done:()=>void}) {
 
 export function ChildTable({title,rows,prefix}: {title:string;rows:Child[];prefix:string}) {
   return rows.length?<Panel title={title}><Table rows={rows} rowHref={r=>'/transactions/'+r.id} columns={[
-    {key:'reference',label:'Reference',render:r=>prefix+'-'+r.number},{key:'date',label:'Date',render:r=>isoDay(r.date)},
+    {key:'reference',label:'Reference',render:r=>prefix+'-'+r.number},{key:'date',label:'Date',render:r=>showDay(r.date)},
     {key:'amount',label:'Amount',render:r=>money(r.amount)},{key:'status',label:'Status',render:r=>r.reversed?'Reversed':'Posted'},
   ]}/></Panel>:null;
 }

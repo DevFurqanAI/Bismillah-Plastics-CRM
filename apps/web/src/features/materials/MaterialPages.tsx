@@ -7,9 +7,10 @@ import { wholeList } from '../../app/whole-list';
 import { DateFilter, FilterBar, SearchInput } from '../../components/Filters';
 import { Button, ConfirmDialog, Field, Notice, PageHeader, Panel, Status } from '../../components/ui';
 import { page, resource } from '../erp/api';
-import { Back, DateField, ExportButtons, Notes, Pager, Picker, PrintButton, Result, SaveStatus, Table, exportRows, isoDay, labelKind, useLoad, useSave, type ExportFormat } from '../erp/shared';
+import { Back, DateField, ExportButtons, Notes, Pager, Picker, PrintButton, Result, SaveStatus, Table, exportRows, showDay, labelKind, useLoad, useSave, type ExportFormat } from '../erp/shared';
 import { todayKarachi } from '../sales/sales-model';
 import { amount, amountText, classLabels, isLow, materialClasses, measure, positiveAmount, unitLabels, units, type Material, type MaterialClass, type Unit } from './material-model';
+import { showMoment } from '../../app/dates';
 
 type Movement = {id:string;transactionId:string|null;date:string;kind:string;quantity:string;notes:string;actorName:string|null};
 type ReportRow = {id:string;name:string;classification:MaterialClass;unit:Unit;opening:string;purchased:string;returned:string;recycled:string;used:string;damaged:string;adjusted:string;closing:string};
@@ -74,7 +75,7 @@ function Detail({row,reload}: {row:Material;reload:()=>void}) {
   const [open,setOpen]=useState(false),verb=row.isActive?'Deactivate':'Reactivate';
   const state=useSave(body=>resource('/materials/'+row.id+'/status','PATCH',body),()=>{setOpen(false);reload();},false,row.isActive?'Material deactivated.':'Material reactivated.');
   const facts=[['Classification',classLabels[row.classification]],['Unit',unitLabels[row.unit]],['On hand',measure(row.quantity,row.unit)],['Low-stock threshold',measure(row.lowStockThreshold,row.unit)],
-    ['Description',row.notes||'—'],['Created (Pakistan)',new Date(row.createdAt).toLocaleString('en-PK',{timeZone:'Asia/Karachi'})],['Updated (Pakistan)',new Date(row.updatedAt).toLocaleString('en-PK',{timeZone:'Asia/Karachi'})]];
+    ['Description',row.notes||'—'],['Created (Pakistan)',showMoment(row.createdAt)],['Updated (Pakistan)',showMoment(row.updatedAt)]];
   return <section><PageHeader title={row.name} description="Material details" actions={<><Back to="/materials"/><ActionLink variant="primary" to={'/materials/'+row.id+'/edit'}>Edit material</ActionLink></>}/>
     <Panel><div className="record-actions"><ActionLink to={'/materials/'+row.id+'/movements'}>Stock history</ActionLink>
       {row.isActive&&<><ActionLink to={'/material-counts/new?material='+row.id}>Record a count</ActionLink><ActionLink to={'/material-adjustments/new?material='+row.id}>Adjust stock</ActionLink>
@@ -134,13 +135,13 @@ function Movements({id}: {id:string}) {
   const load=useLoad(s=>page<Movement>(path+apiQuery('/materials/movements',{from,to,page:number,pageSize:size}),s),[id,from,to,number,size].join('/'));
   const out=useExport('material-movements');
   const download=(format:ExportFormat)=>void out.run(format,['Date','Movement','Quantity','Unit','Notes','Recorded by'],async()=>
-    (await wholeList(next=>page<Movement>(path+apiQuery('/materials/movements',{from,to,page:next,pageSize:100})))).map(r=>[isoDay(r.date),thing(r.kind),measure(r.quantity),unit?unitLabels[unit]:null,r.notes,r.actorName]));
+    (await wholeList(next=>page<Movement>(path+apiQuery('/materials/movements',{from,to,page:next,pageSize:100})))).map(r=>[showDay(r.date),thing(r.kind),measure(r.quantity),unit?unitLabels[unit]:null,r.notes,r.actorName]));
   return <section><PageHeader title={material.data?material.data.name+' movements':'Material movements'} description={material.data?measure(material.data.quantity,unit)+' on hand':undefined} actions={<Back to="/materials" label="Materials"/>}/>
     <Panel><FilterBar active={!!(from||to)} onClear={()=>set({from:'',to:'',page:1})}><DateFilter from={from} to={to} onChange={(from,to)=>set({from,to,page:1})}/>
       <ExportButtons disabled={!load.data?.meta.total||!unit} busy={out.busy} download={download}/></FilterBar>{out.problem}
-      <Result load={load}>{result=><><Table rows={result.data} rowHref={r=>r.transactionId?'/transactions/'+r.transactionId:undefined} rowLabel={r=>thing(r.kind)+' on '+isoDay(r.date)}
+      <Result load={load}>{result=><><Table rows={result.data} rowHref={r=>r.transactionId?'/transactions/'+r.transactionId:undefined} rowLabel={r=>thing(r.kind)+' on '+showDay(r.date)}
         emptyTitle="No movements" emptyDescription="Purchases, recycling, production, counts and corrections of this material will be listed here." columns={[
-        {key:'date',label:'Date',render:r=>isoDay(r.date)},{key:'kind',label:'Movement',render:r=>thing(r.kind)},{key:'qty',label:'Quantity',render:r=>measure(r.quantity,unit)},
+        {key:'date',label:'Date',render:r=>showDay(r.date)},{key:'kind',label:'Movement',render:r=>thing(r.kind)},{key:'qty',label:'Quantity',render:r=>measure(r.quantity,unit)},
         {key:'notes',label:'Notes',render:r=>r.notes||'—'},{key:'actor',label:'Recorded by',render:r=>r.actorName??'Account removed'},
       ]}/><Pager meta={result.meta} change={(page,size)=>set({page,size})}/></>}</Result></Panel></section>;
 }

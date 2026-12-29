@@ -724,7 +724,8 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> {
             (bill) => PickedRecord(
               bill.id,
               bill.reference_,
-              detail: '${bill.date} · ${Money.format(bill.outstanding)} owing',
+              detail:
+                  '${BusinessDate.display(bill.date)} · ${Money.format(bill.outstanding)} owing',
               rate: Money.toRequest(bill.outstanding!),
             ),
           );

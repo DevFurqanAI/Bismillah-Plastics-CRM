@@ -9,7 +9,7 @@ import { createTransaction, getTransaction, page, resource, type BusinessKind, t
 import { apiQuery, businessDate, documentSort, recordId, sortDirection, transactionStatus as statusFilter } from '../../app/query-contract';
 import { IssueForm, ReversalForm } from './document-form';
 import { wholeList } from '../../app/whole-list';
-import { Back, DateField, Document, Notes, Pager, Picker, PrintButton, Result, SaveStatus, Table, ExportButtons, exportRows, type ExportFormat, isoDay,
+import { Back, DateField, Document, Notes, Pager, Picker, PrintButton, Result, SaveStatus, Table, ExportButtons, exportRows, type ExportFormat, showDay,
   kindLabels, kindPrefix, labelKind, money, useLoad, useSave } from './shared';
 import { CorrectionForm, ProductionForm, PurchaseForm, RecyclingForm, isCorrection } from '../materials/MaterialForms';
 import { classLabels, measure, withoutSign } from '../materials/material-model';
@@ -86,7 +86,7 @@ export function TransactionList({kind}: {kind:BusinessKind}) {
     try {
       const rows=await wholeList(next=>page<Transaction>(path+apiQuery('/erp/transactions',{...filters,page:next,pageSize:100})));
       await exportRows(format,route.slice(1),['Reference','Date','Party','Items','Employee','Category','Status','Quantity',...(kind==='PRODUCTION'?['Materials used']:[]),'Amount (PKR)','Notes'],
-        rows.map(r=>[referenceFor(r),isoDay(r.date),r.partyName,itemsOf(r),r.employee?.name??null,
+        rows.map(r=>[referenceFor(r),showDay(r.date),r.partyName,itemsOf(r),r.employee?.name??null,
           r.category?.name??null,transactionStatus(r),inventory?quantitiesOf(r):null,...(kind==='PRODUCTION'?[usedIn(r)]:[]),inventory?null:r.amount,r.notes]));
     } catch {setExportError(true);}
     finally {setSaving(false);}
@@ -126,7 +126,7 @@ export function TransactionList({kind}: {kind:BusinessKind}) {
     emptyDescription={derived[kind]??'Records appear here once the first '+kindLabels[kind].toLowerCase()+' is saved.'}
     emptyAction={derived[kind]?undefined:<ActionLink variant="primary" to={route+'/new'}>New {kindLabels[kind].toLowerCase()}</ActionLink>} columns={[
     {key:'reference',label:'Reference',sort:'number',render:r=>referenceFor(r)},
-    {key:'date',label:'Date',sort:'date',render:r=>isoDay(r.date)},
+    {key:'date',label:'Date',sort:'date',render:r=>showDay(r.date)},
     {key:'party',label:materials?'Material':inventory?'Product':supplier?'Supplier':customer?'Customer':kind==='EXPENSE'?'Category':'Account',
       render:r=>inventory?itemsOf(r):r.partyName||r.category?.name||accountsOf(r)},
     {key:'amount',label:inventory?'Quantity':'Amount',sort:inventory?undefined:'amount',render:r=>inventory?quantitiesOf(r):money(r.amount)},
@@ -207,7 +207,7 @@ function DetailContent({row,reload}: {row:Transaction;reload:()=>void}) {
   const {reversible}=row;
   return <>
     <Document title={labelKind(row.kind)+' '+referenceFor(row)} issued={row.state==='DRAFT'||row.state==='CANCELLED'?undefined:row.issuedAs}>
-      <div className="document-summary"><span>{row.partyName||row.category?.name||row.employee?.name||accountsOf(row)}</span><span>{isoDay(row.date)}</span><Status>{status}</Status></div>
+      <div className="document-summary"><span>{row.partyName||row.category?.name||row.employee?.name||accountsOf(row)}</span><span>{showDay(row.date)}</span><Status>{status}</Status></div>
       {row.lines.length>0&&<Table rows={row.lines} columns={[
         {key:'name',label:'Product',render:r=>r.productName},{key:'quantity',label:'Quantity',render:r=>row.kind==='PURCHASE_RETURN'?Math.abs(r.quantity):r.quantity},
         ...(row.kind==='SALE_RETURN'?[{key:'damaged',label:'Of these, damaged',render:(r:Transaction['lines'][number])=>r.damagedQuantity??0}]:[]),

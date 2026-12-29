@@ -6,6 +6,7 @@ import { useEffect,useRef,useState } from 'react';
 import type { FormEvent } from 'react';
 import { AuthError,request,parseRecoveryStatus } from './auth-api';
 import { useAuth } from './AuthProvider';
+import { showMoment } from '../../app/dates';
 export function SecurityPage(){
  const {refresh,generateRecovery,busy:authBusy}=useAuth();const [remaining,setRemaining]=useState<number|null>(null),[codes,setCodes]=useState<string[]>([]),[password,setPassword]=useState(''),[code,setCode]=useState(''),[busy,setBusy]=useState(false),[message,setMessage]=useState('');const running=useRef(false);
  async function load(){try{setRemaining(parseRecoveryStatus(await request('/auth/recovery')));}catch{setMessage('Could not retrieve recovery status. Retry.');}}
@@ -30,7 +31,7 @@ function Devices() {
   }
   return <Panel title="Signed-in devices">{error&&<Notice tone="danger">{error}</Notice>}<Result load={load}>{rows=><>
     <dl className="checks">{rows.map(row=><div key={row.id}><dt>{row.clientType==='NATIVE'?'Mobile app':'Web browser'}<br/>
-      <small>Signed in {new Date(row.createdAt).toLocaleString('en-PK',{timeZone:'Asia/Karachi'})}</small></dt>
+      <small>Signed in {showMoment(row.createdAt)}</small></dt>
       <dd>{row.current?<Status tone="info">This browser</Status>:<Button size="sm" variant="secondary" disabled={busy} onClick={()=>void end('/'+row.id)}>Sign out</Button>}</dd></div>)}</dl>
     {rows.length>1&&<div className="form-actions"><Button variant="secondary" disabled={busy} onClick={()=>void end('')}>Sign out everywhere else</Button></div>}
   </>}</Result></Panel>;

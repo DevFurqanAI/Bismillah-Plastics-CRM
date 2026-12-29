@@ -20,26 +20,34 @@ class BusinessDate {
     return raw.substring(0, 10);
   }
 
-  /// The display form, which is the ISO date itself.
-  ///
-  /// The web workspace shows business dates as `YYYY-MM-DD` everywhere (its
-  /// `isoDay` helper), so this app does the same rather than inventing a
-  /// friendlier format that would read differently on the two clients.
+  /// "01 Jan 2027", how every date is shown, here and on the web (`showDay`).
+  /// ISO dates are only for the server, sorting and file names.
   static String display(String? raw) {
     final iso = parse(raw);
-    return iso.isEmpty ? '—' : iso;
+    if (iso.isEmpty) return '—';
+    final day = DateTime.tryParse(iso);
+    return day == null ? iso : show(day);
   }
 
-  /// "26 Dec 2026", for the few places a long form genuinely helps, such as a
-  /// date picker's current selection.
-  static String long(String? raw) {
-    final iso = parse(raw);
-    if (iso.isEmpty) return '—';
-    final parts = iso.split('-');
-    if (parts.length != 3) return iso;
-    final month = int.tryParse(parts[1]) ?? 0;
-    if (month < 1 || month > 12) return iso;
-    return '${parts[2]} ${_months[month - 1]} ${parts[0]}';
+  static String show(DateTime day) =>
+      '${day.day.toString().padLeft(2, '0')} '
+      '${_months[day.month - 1]} ${day.year}';
+
+  /// Reads a typed "1 Jan 2027", or "01/01/2027" with the day first.
+  static DateTime? read(String? typed) {
+    final match = RegExp(
+      r'^(\d{1,2})[\s/.-]+([A-Za-z]{3,}|\d{1,2})[\s/.,-]+(\d{4})$',
+    ).firstMatch((typed ?? '').trim());
+    if (match == null) return null;
+    final name = match[2]!.toLowerCase();
+    final month =
+        int.tryParse(name) ??
+        _months.indexWhere((m) => m.toLowerCase() == name.substring(0, 3)) + 1;
+    final day = DateTime(int.parse(match[3]!), month, int.parse(match[1]!));
+    // 31 Feb would otherwise become a day in March.
+    return month >= 1 && day.month == month && day.day == int.parse(match[1]!)
+        ? day
+        : null;
   }
 
   /// A calendar day for Flutter's date widgets, which compare local dates.
@@ -50,11 +58,11 @@ class BusinessDate {
 
   static String fromCalendar(DateTime day) => _format(day);
 
-  /// "2026-12-27 14:05" in Karachi, for when something was recorded.
+  /// "27 Dec 2026, 14:05" in Karachi, for when something was recorded.
   static String moment(DateTime when) {
     final local = when.toUtc().add(_offset);
     String two(int value) => value.toString().padLeft(2, '0');
-    return '${_format(local)} ${two(local.hour)}:${two(local.minute)}';
+    return '${show(local)}, ${two(local.hour)}:${two(local.minute)}';
   }
 
   static DateTime _nowInKarachi() => DateTime.now().toUtc().add(_offset);
@@ -145,7 +153,9 @@ class DateRange {
   final String from;
   final String to;
 
-  String get label => from == to ? from : '$from to $to';
+  String get label => from == to
+      ? BusinessDate.display(from)
+      : '${BusinessDate.display(from)} to ${BusinessDate.display(to)}';
 
   @override
   bool operator ==(Object other) =>

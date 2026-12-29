@@ -14,8 +14,9 @@ import { SaveStatus } from '../erp/shared';
 import { BusinessError,getMaster,listMasters,setMasterStatus,updateMaster } from './master-api';
 import { draftFrom,draftPayload,formatPkr,labels,singular,validateDraft,variantLabels,variantText,type Draft,type ListQuery,type MasterKind,type MasterRecord } from './master-model';
 import { errorText,useLoad } from '../../app/data';
+import { showMoment } from '../../app/dates';
 const base=(kind:MasterKind)=>'/'+kind;
-const date=(s:string)=>new Date(s).toLocaleString('en-PK',{timeZone:'Asia/Karachi'});
+const date=(s:string)=>showMoment(s);
 function useRights(kind:MasterKind){const {state}=useAuth();return {read:state.kind==='ready'&&state.session.access.permissions.includes(kind+'.read'),write:state.kind==='ready'&&state.session.access.permissions.includes(kind+'.write')};}
 export function MasterPage({kind,mode}:{kind:MasterKind;mode:'list'|'new'|'view'|'edit'}){
  const rights=useRights(kind);const {id}=useParams();

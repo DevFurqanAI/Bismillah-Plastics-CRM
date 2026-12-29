@@ -1,7 +1,8 @@
 import type { ComponentPropsWithRef, InputHTMLAttributes, ReactNode, MouseEvent, FormEvent } from 'react';
 import { useId, useState, useEffect, useRef, createContext, useContext } from 'react';
 import { Link, type LinkProps } from 'react-router';
-import { AlertCircle, CheckCircle2, Inbox, LoaderCircle, X } from 'lucide-react';
+import { readDay, showDay } from '../app/dates';
+import { AlertCircle, CalendarDays, CheckCircle2, Inbox, LoaderCircle, X } from 'lucide-react';
 
 export function PageHeader({title,description,actions}:{title:string;description?:string;actions?:ReactNode}) {
   return <header className="page-heading"><div><h1>{title}</h1>{description&&<p>{description}</p>}</div>{actions&&<div className="page-actions">{actions}</div>}</header>;
@@ -32,6 +33,32 @@ export function Field({label,error,hint,id,...props}:InputHTMLAttributes<HTMLInp
   }} aria-invalid={error?true:undefined}
     aria-describedby={[hint?`${name}-hint`:null,error?`${name}-error`:null].filter(Boolean).join(' ')||undefined}/>
     {hint&&<small id={`${name}-hint`}>{hint}</small>}{error&&<small id={`${name}-error`} className="bad">{error}</small>}</div>;
+}
+/// A date shown as "01 Jan 2027". The browser's own date box follows the computer's
+/// region instead, so it is only used, unseen, for its calendar.
+export function DateInput({label,value,onChange,min,max,required}:{label:string;value:string;onChange:(day:string)=>void;min?:string;max?:string;required?:boolean}) {
+  const id=useId(),box=useRef<HTMLInputElement>(null),calendar=useRef<HTMLInputElement>(null);
+  const [text,setText]=useState(()=>showDay(value));
+  const day=readDay(text);
+  // A date chosen elsewhere replaces the text; the one being typed does not.
+  useEffect(()=>{setText(now=>(readDay(now)??'')===value?now:showDay(value));},[value]);
+  const check=(typed:string)=>{
+    const read=readDay(typed);
+    return !typed.trim()?'':!read?'Enter a date like 01 Jan 2027.':max&&read>max?'Choose '+showDay(max)+' or earlier.':min&&read<min?'Choose '+showDay(min)+' or later.':'';
+  };
+  const error=check(text);
+  useEffect(()=>box.current?.setCustomValidity(error),[error]);
+  const [left,setLeft]=useState(true);
+  function type(typed:string) {
+    setText(typed);
+    if(!check(typed)&&(readDay(typed)??'')!==value)onChange(readDay(typed)??'');
+  }
+  return <div className="ui-field"><label htmlFor={id}>{label}</label><div className="date-control">
+    <input ref={box} id={id} value={text} required={required} placeholder="01 Jan 2027" autoComplete="off" maxLength={24} aria-invalid={left&&error?true:undefined} aria-describedby={left&&error?id+'-error':undefined}
+      onChange={e=>type(e.target.value)} onFocus={()=>setLeft(false)} onBlur={()=>{setLeft(true);if(day&&!error)setText(showDay(day));}}/>
+    <input ref={calendar} type="date" tabIndex={-1} aria-hidden="true" value={day??''} min={min} max={max} onChange={e=>type(showDay(e.target.value))}/>
+    <Button variant="ghost" size="sm" iconOnly aria-label={'Open calendar for '+label.toLowerCase()} onClick={()=>calendar.current?.showPicker()}><CalendarDays size={16}/></Button>
+  </div>{left&&error&&<small id={id+'-error'} className="bad">{error}</small>}</div>;
 }
 export type Tone='neutral'|'success'|'warning'|'danger'|'info';
 export function Status({tone='neutral',children}:{tone?:Tone;children:ReactNode}) {return <span className={`ui-status ui-${tone}`}>{children}</span>;}

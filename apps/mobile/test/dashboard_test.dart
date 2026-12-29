@@ -120,14 +120,22 @@ void main() {
       expect(BusinessDate.parse(null), '');
     });
 
-    test('displays the ISO date, as the web workspace does', () {
-      // The web renders business dates with its isoDay helper, so the two
+    test('shows 01 Jan 2027, as the web workspace does', () {
+      // The web renders business dates with its showDay helper, so the two
       // apps must not disagree on how a date looks.
-      expect(BusinessDate.display('2026-12-26T00:00:00.000Z'), '2026-12-26');
-      expect(BusinessDate.display('2026-12-26'), '2026-12-26');
+      expect(BusinessDate.display('2026-12-26T00:00:00.000Z'), '26 Dec 2026');
+      expect(BusinessDate.display('2027-01-01'), '01 Jan 2027');
       expect(BusinessDate.display(null), '—');
-      // The long form stays available for date pickers.
-      expect(BusinessDate.long('2026-12-26T00:00:00.000Z'), '26 Dec 2026');
+      expect(
+        BusinessDate.moment(DateTime.utc(2026, 12, 31, 20, 5)),
+        '01 Jan 2027, 01:05',
+      );
+      for (final typed in ['1 Jan 2027', '01/01/2027', '01 january 2027']) {
+        expect(BusinessDate.read(typed), DateTime(2027), reason: typed);
+      }
+      for (final typed in ['31 Feb 2027', '2027', '1 Foo 2027', '']) {
+        expect(BusinessDate.read(typed), isNull, reason: typed);
+      }
     });
 
     test('resolves presets to inclusive ranges ending today', () {

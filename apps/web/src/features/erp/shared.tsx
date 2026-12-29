@@ -2,7 +2,7 @@ import { BackButton } from '../../app/record-navigation';
 export { Picker } from '../../components/RecordPicker';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Printer, Download } from 'lucide-react';
-import { Button, Field, Notice, Panel, useNotification } from '../../components/ui';
+import { Button, DateInput, Field, Notice, Panel, useNotification } from '../../components/ui';
 import { DataTable, Pagination, type Column, type RowDestination } from '../../components/DataTable';
 import { BusinessError } from '../masters/master-api';
 import { keptOnDevice, provesUnsaved } from '../../app/submissions';
@@ -12,6 +12,7 @@ import { getSettings, type BusinessKind, type IssuedAs, type Meta } from './api'
 
 import { errorText, useLoad, Result } from '../../app/data';
 export { errorText, useLoad, Result };
+export { showDay } from '../../app/dates';
 export const isoDay = (s: string) => s.slice(0,10);
 export const money = (s: string | null | undefined) => s == null ? 'Unavailable' : formatPkr(s);
 export const kindLabels: Record<BusinessKind, string> = {
@@ -95,7 +96,7 @@ export function Pager({meta,change}:{meta:Meta;change:(page:number,size:number)=
   return <Pagination {...meta} disabled={meta.page>last} onPage={p=>change(p,meta.pageSize)} onPageSize={size=>change(1,size)}/>;
 }
 export function DateField({value,onChange,label='Business date'}: {value: string; onChange: (day: string) => void; label?: string}) {
-  return <Field label={label} type="date" required max={todayKarachi()} value={value} onChange={e=>onChange(e.target.value)}/>;
+  return <DateInput label={label} required max={todayKarachi()} value={value} onChange={onChange}/>;
 }
 export function Notes({value,onChange,label='Notes',required=false}: {value: string; onChange: (v: string) => void; label?: string; required?: boolean}) {
   return <label className="ui-field">{label}<textarea rows={3} required={required} maxLength={500} value={value} onChange={e=>onChange(e.target.value)}/></label>;

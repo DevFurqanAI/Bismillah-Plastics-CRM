@@ -67975,7 +67975,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Summary figures as exact decimal strings. `financial`, `trend`, `expenses` and `cashFlow` cover the selected period. `positions`, `stock` and `lowStock` are balances at the close of `asOf`. `cogs`, `gross` and `net` are estimates from the standard cost recorded on each sale, and null when any sold line lacks one. `inventoryLoss` is stock written off at the cost recorded when it was damaged. `valuation` prices the stock at today’s standard cost and is null when an in-stock product has none.",
+            "description": "Summary figures as exact decimal strings. `financial`, `trend`, `series`, `expenses` and `cashFlow` cover the selected period. `positions`, `stock` and `lowStock` are balances at the close of `asOf`. `cogs`, `gross` and `net` are estimates from the standard cost recorded on each sale, and null when any sold line lacks one. `inventoryLoss` is stock written off at the cost recorded when it was damaged. `valuation` prices the stock at today’s standard cost and is null when an in-stock product has none.",
             "content": {
               "application/json": {
                 "schema": {
@@ -68352,6 +68352,103 @@
                             ]
                           }
                         },
+                        "series": {
+                          "type": "object",
+                          "properties": {
+                            "step": {
+                              "type": "string",
+                              "enum": [
+                                "day",
+                                "month"
+                              ],
+                              "description": "Days for a period of up to 46 days, otherwise months."
+                            },
+                            "points": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "date": {
+                                    "type": "string",
+                                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                                    "description": "The day, or the first day of the month."
+                                  },
+                                  "sales": {
+                                    "type": "string",
+                                    "pattern": "^-?\\d+(\\.\\d{1,2})?$",
+                                    "description": "Exact PKR amount as a decimal string, with up to two decimal places. Never parse as a float."
+                                  },
+                                  "purchases": {
+                                    "type": "string",
+                                    "pattern": "^-?\\d+(\\.\\d{1,2})?$",
+                                    "description": "Exact PKR amount as a decimal string, with up to two decimal places. Never parse as a float."
+                                  },
+                                  "expenses": {
+                                    "type": "string",
+                                    "pattern": "^-?\\d+(\\.\\d{1,2})?$",
+                                    "description": "Exact PKR amount as a decimal string, with up to two decimal places. Never parse as a float."
+                                  },
+                                  "production": {
+                                    "type": "string",
+                                    "pattern": "^-?\\d+$",
+                                    "description": "Whole number as a string, because totals can exceed 32 bits."
+                                  },
+                                  "cogs": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string",
+                                        "pattern": "^-?\\d+(\\.\\d{1,2})?$",
+                                        "description": "Exact PKR amount as a decimal string, with up to two decimal places. Never parse as a float."
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "inventoryLoss": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string",
+                                        "pattern": "^-?\\d+(\\.\\d{1,2})?$",
+                                        "description": "Exact PKR amount as a decimal string, with up to two decimal places. Never parse as a float."
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "net": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string",
+                                        "pattern": "^-?\\d+(\\.\\d{1,2})?$",
+                                        "description": "Exact PKR amount as a decimal string, with up to two decimal places. Never parse as a float."
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "date",
+                                  "sales",
+                                  "purchases",
+                                  "expenses",
+                                  "production",
+                                  "cogs",
+                                  "inventoryLoss",
+                                  "net"
+                                ]
+                              }
+                            }
+                          },
+                          "required": [
+                            "step",
+                            "points"
+                          ],
+                          "description": "The figures of `financial` over time, by the same rules, for charts. Quiet days are included, and quiet months after the first active one; nothing after today. A cost is null only for the step that lacks it."
+                        },
                         "expenses": {
                           "type": "array",
                           "items": {
@@ -68403,6 +68500,7 @@
                         "lowStock",
                         "lowMaterials",
                         "trend",
+                        "series",
                         "expenses",
                         "cashFlow"
                       ]

@@ -1,4 +1,5 @@
 import { BusinessError, request } from '../features/masters/master-api.ts';
+import { showDay } from './dates.ts';
 
 /// Postings whose result is not known yet, per account, in this browser.
 ///
@@ -71,7 +72,7 @@ function describe(path:string, body:Record<string,unknown>) {
     : path==='/sales/invoices' ? 'sales invoice' : path==='/sales/receipts' ? 'invoice payment'
     : path==='/finished-stock/opening' ? 'opening stock' : path==='/materials/opening' ? 'opening stock of a material' : ['/materials','/customers','/suppliers','/products'].includes(path) ? `new ${path.slice(1,-1)} ${String(body.name)}` : path.startsWith('/erp/registers/') ? `new ${registers[path.split('/')[3]] ?? 'record'} ${String(body.name)}` : kind;
   const amount = typeof body.amount==='string' ? ' of PKR '+body.amount : '';
-  const date = typeof body.date==='string' ? ' dated '+body.date : '';
+  const date = typeof body.date==='string' ? ' dated '+showDay(body.date) : '';
   return name[0].toUpperCase()+name.slice(1)+amount+date;
 }
 

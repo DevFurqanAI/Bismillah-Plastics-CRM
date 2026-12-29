@@ -166,12 +166,16 @@ kbd{padding:1px 5px;border:1px solid var(--line);border-radius:5px;color:var(--m
 .date-filter{margin:0}
 .table-filters>.search-field{flex:1 1 200px}
 .list-pickers{margin:0 0 14px}
-.search-control,.combobox-control{display:flex;align-items:center;gap:7px;padding:0 8px 0 11px;
+.search-control,.combobox-control,.date-control{display:flex;align-items:center;gap:7px;padding:0 8px 0 11px;
   background:var(--surface);border:1px solid var(--line-strong);border-radius:var(--radius);color:var(--muted)}
-:is(.search-control,.combobox-control):focus-within{outline:2px solid var(--accent);outline-offset:1px}
-.ui-field :is(.search-control,.combobox-control)>input{border:0;outline:0!important;box-shadow:none;background:transparent;padding:8px 1px;flex:1;width:0}
+:is(.search-control,.combobox-control,.date-control):focus-within{outline:2px solid var(--accent);outline-offset:1px}
+.ui-field :is(.search-control,.combobox-control,.date-control)>input{border:0;outline:0!important;box-shadow:none;background:transparent;padding:8px 1px;flex:1;width:0}
 :is(.search-control,.combobox-control)>svg{flex:none}
 .combobox-control .ui-button{flex:none;width:25px}
+.date-control{position:relative;min-width:148px;padding-right:4px;font-weight:400}
+.date-control .ui-button{flex:none;width:28px}
+.date-control:has([aria-invalid=true]){border-color:var(--danger)}
+.ui-field .date-control>input[type=date]{position:absolute;inset:auto 0 0 auto;flex:none;width:1px;height:1px;min-height:0;padding:0;opacity:0;pointer-events:none}
 .record-picker{position:relative;min-width:min(100%,205px)}
 .combobox-popover{position:absolute;top:calc(100% + 4px);left:0;right:0;z-index:13;
   border:1px solid var(--line-strong);border-radius:11px;background:var(--surface);box-shadow:var(--shadow-popup);padding:4px}
@@ -262,19 +266,46 @@ kbd{padding:1px 5px;border:1px solid var(--line);border-radius:5px;color:var(--m
 .dashboard-charts .ui-panel{margin:0}
 .dashboard-charts .ui-status{margin-bottom:8px}
 .chart-toolbar{min-height:40px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:7px}
-.chart-tooltip,.chart-axis{font-size:.82rem;color:var(--muted)}
-.chart-axis,.expense-bars>div>div{display:flex;justify-content:space-between;gap:6px}
-.trend-chart{height:150px;display:flex;align-items:end;gap:4px;border-bottom:1px solid var(--line);
-  background:repeating-linear-gradient(to top,transparent 0,transparent calc(25% - 1px),#edf0f3 calc(25% - 1px),#edf0f3 25%)}
-.trend-column{height:100%;flex:1;min-width:0;display:flex;align-items:end}
-.trend-column:hover{background:#cfdbec40}
-.trend-bar{width:100%;max-width:43px;margin-inline:auto;background:#47966a;border-radius:4px 4px 0 0}
-.trend-bar.negative{background:#b87938}
+.chart{position:relative;touch-action:pan-y}
+.chart svg{display:block;max-width:100%}
+.chart svg text{fill:var(--muted);font-size:11px}
+.chart-grid{stroke:var(--line);stroke-width:1}
+.chart-zero{stroke:#aeb9c4;stroke-width:1}
+.chart-tip{position:absolute;top:0;z-index:2;pointer-events:none;max-width:min(270px,90%);padding:8px 10px;background:var(--surface);border:1px solid var(--line);
+ border-radius:9px;box-shadow:var(--shadow-popup);font-size:.82rem}
+.chart-tip strong{display:block;margin-bottom:2px}
+.chart-tip div{display:flex;align-items:center;gap:6px;white-space:nowrap}
+.chart-tip b{margin-left:auto;padding-left:10px;font-weight:650}
+.chart-key{width:10px;height:10px;flex:none;border-radius:3px}
+.chart-legend{display:flex;flex-wrap:wrap;gap:4px 14px;margin:8px 0 4px;font-size:.82rem;color:var(--muted)}
+.chart-legend span{display:inline-flex;align-items:center;gap:6px}
+.chart-figures{margin-top:6px;font-size:.82rem}
+.chart-figures summary{color:var(--muted)}
+.chart-figures>div{max-height:260px;overflow:auto}
+.chart-figures>.chart-bars{max-height:none;margin-top:8px}
+.chart-figures table{width:100%;border-collapse:collapse}
+.chart-figures :is(th,td){padding:4px 8px;text-align:right;white-space:nowrap;border-bottom:1px solid var(--line)}
+.chart-figures :is(th,td):first-child{text-align:left}
+.chart-donut{display:flex;align-items:center;flex-wrap:wrap;gap:18px}
+.chart-donut>figure{position:relative;margin:0 auto;width:180px;height:180px}
+.chart-donut figcaption{position:absolute;inset:26px;display:grid;place-content:center;text-align:center;font-size:.78rem;color:var(--muted)}
+.chart-donut figcaption strong{color:var(--ink);font-size:.95rem}
+.chart-donut ul{flex:1 1 200px;display:grid;gap:9px;margin:0;padding:0;list-style:none}
+.chart-donut li{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:2px 8px}
+.chart-donut li small{grid-column:2/-1}
+.chart-bars{display:grid;gap:10px}
+.chart-bars>div>div{display:flex;justify-content:space-between;gap:8px;font-size:.88rem}
+.chart-bars>div>div span{overflow-wrap:anywhere}
+.chart-bars>div>div strong{white-space:nowrap}
+.chart-track{position:relative;display:block;height:10px;margin-top:4px;background:#f0f3f6;border-radius:4px}
+.chart-track i{position:absolute;top:0;bottom:0;border-radius:0 4px 4px 0}
+.chart-track i.negative{border-radius:4px 0 0 4px}
+.chart-track u{position:absolute;top:-2px;bottom:-2px;width:1px;background:#aeb9c4}
+.report-chart{margin:6px 0 18px}
+.report-chart h3{margin-bottom:8px}
 .chart-empty{min-height:135px;display:grid;place-content:center;justify-items:center;text-align:center;color:var(--muted)}
-.expense-bars,.report-links{display:grid;gap:9px}
+.report-links{display:grid;gap:9px}
 .report-links{grid-template-columns:repeat(auto-fit,minmax(175px,1fr))}
-.expense-track{display:block;height:7px;margin-top:4px;border-radius:12px;background:#edf1f4}
-.expense-track i{display:block;height:100%;background:#47966a;border-radius:12px}
 
 .invoice-brand{display:flex;gap:12px;align-items:center}
 .invoice-brand img{width:55px;height:55px;object-fit:contain}
@@ -372,4 +403,3 @@ td input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .metric-card .metric-top a::after{content:'';position:absolute;inset:0;border-radius:13px}
 .metric-card:has(.metric-top a:hover){border-color:var(--line-strong);box-shadow:var(--shadow-popup)}
 .metric-card:has(.metric-top a:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
-.chart-peak{color:var(--muted)}

@@ -17,6 +17,11 @@ test('a factory month closes at the figures worked out on paper', { skip: flutte
     const { data } = await call('/erp/reports/summary');
     assert.deepEqual(pick(data.financial, expected.financial), expected.financial, client);
     assert.deepEqual(pick(data.positions, expected.positions), expected.positions, client);
+    // The charts are drawn from the series, so it must add up to the figures beside them.
+    assert.equal(data.series.step, 'month');
+    for (const key of ['sales', 'purchases', 'expenses', 'cogs', 'inventoryLoss', 'net']) {
+      assert.equal(data.series.points.reduce((sum, point) => sum + Math.round(Number(point[key]) * 100), 0), Math.round(Number(data.financial[key]) * 100), key);
+    }
     assert.equal(Number(data.stock.valuation), expected.valuation);
     for (const scope of ['customers', 'suppliers', 'accounts']) {
       const rows = (await call(scope === 'accounts' ? '/erp/registers/accounts' : '/' + scope)).data;

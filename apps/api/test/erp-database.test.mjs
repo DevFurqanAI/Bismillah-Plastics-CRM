@@ -143,6 +143,7 @@ test('ERP posting integrates drafts, exact totals, stock, ledgers, accounts, rep
 
     const overview=(await call('/erp/reports/summary?from='+date+'&to='+date)).data;
     assert.deepEqual(overview.financial,{sales:'49.00',returns:'0',discounts:'2.04',purchases:'51.00',expenses:'2.25',billedExpenses:'0',cogs:'12.80',gross:'36.20',net:'33.95',inventoryLoss:'0',inventoryLossKnown:'0',uncostedLosses:0});
+    assert.deepEqual(overview.series,{step:'day',points:[{date,sales:'49.00',purchases:'51.00',expenses:'2.25',production:'2',cogs:'12.80',inventoryLoss:'0',net:'33.95'}]});
     const grouped=await call('/erp/reports/breakdown?group=product-production');
     assert.equal(grouped.data[0].amount,'2');
     const employeeProduction=await call('/erp/reports/breakdown?group=employee-production&search='+tag);

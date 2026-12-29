@@ -207,6 +207,58 @@ class TrendPoint {
   );
 }
 
+/// One day or month of the profit figures, for the charts.
+///
+/// A null cost or profit means the server could not work it out for that step.
+class SeriesPoint {
+  const SeriesPoint({
+    required this.date,
+    required this.sales,
+    required this.purchases,
+    required this.expenses,
+    required this.production,
+    this.cogs,
+    this.inventoryLoss,
+    this.net,
+  });
+
+  final String date;
+  final Decimal sales;
+  final Decimal purchases;
+  final Decimal expenses;
+  final Decimal production;
+  final Decimal? cogs;
+  final Decimal? inventoryLoss;
+  final Decimal? net;
+
+  factory SeriesPoint.fromJson(Map<String, dynamic> json) => SeriesPoint(
+    date: BusinessDate.parse(json['date'] as String?),
+    sales: Money.parse(json['sales']),
+    purchases: Money.parse(json['purchases']),
+    expenses: Money.parse(json['expenses']),
+    production: Money.parse(json['production']),
+    cogs: Money.parseNullable(json['cogs']),
+    inventoryLoss: Money.parseNullable(json['inventoryLoss']),
+    net: Money.parseNullable(json['net']),
+  );
+}
+
+/// The figures over time. Empty when the server is older than this app.
+class SummarySeries {
+  const SummarySeries({this.monthly = false, this.points = const []});
+
+  final bool monthly;
+  final List<SeriesPoint> points;
+
+  factory SummarySeries.fromJson(Map<String, dynamic> json) => SummarySeries(
+    monthly: json['step'] == 'month',
+    points: [
+      for (final row in (json['points'] as List? ?? const []).whereType<Map>())
+        SeriesPoint.fromJson(row.cast<String, dynamic>()),
+    ],
+  );
+}
+
 /// A labelled amount, used for the expense and cash-flow breakdowns.
 class LabelledAmount {
   const LabelledAmount({required this.label, required this.amount});
@@ -230,6 +282,7 @@ class DashboardSummary {
     required this.lowStock,
     this.lowMaterials = const [],
     required this.trend,
+    this.series = const SummarySeries(),
     required this.expenses,
     required this.cashFlow,
   });
@@ -242,6 +295,7 @@ class DashboardSummary {
   final List<LowStockItem> lowStock;
   final List<LowMaterial> lowMaterials;
   final List<TrendPoint> trend;
+  final SummarySeries series;
   final List<LabelledAmount> expenses;
   final List<LabelledAmount> cashFlow;
 
@@ -281,6 +335,7 @@ class DashboardSummary {
       lowStock: list('lowStock', LowStockItem.fromJson),
       lowMaterials: list('lowMaterials', LowMaterial.fromJson),
       trend: list('trend', TrendPoint.fromJson),
+      series: SummarySeries.fromJson(section('series')),
       expenses: list('expenses', LabelledAmount.fromJson),
       cashFlow: list('cashFlow', LabelledAmount.fromJson),
     );

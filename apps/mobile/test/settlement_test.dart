@@ -493,7 +493,11 @@ void main() {
     await tester.pumpAndSettle();
     final figures = [
       for (final text in tester.widgetList<Text>(
-        find.descendant(of: find.byType(Card), matching: find.byType(Text)),
+        // The statement is the first card; the charts follow it.
+        find.descendant(
+          of: find.byType(Card).first,
+          matching: find.byType(Text),
+        ),
       ))
         text.data!,
     ];

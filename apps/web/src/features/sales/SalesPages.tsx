@@ -9,7 +9,7 @@ import { DocumentForm, IssueForm, ReversalForm } from '../erp/document-form';
 import { resource } from '../erp/api';
 import { Allocations, ChildTable, ReturnForm } from '../erp/Settlement';
 import { businessDate, documentSort, invoiceStatus, listStatus, productVariant, receiptStatus, recordId, sortDirection } from '../../app/query-contract';
-import { Back, DateField, Document, Notes, Pager, Picker, PrintButton, Result, SaveStatus, Table, isoDay,
+import { Back, DateField, Document, Notes, Pager, Picker, PrintButton, Result, SaveStatus, Table, showDay,
   labelKind, money, useLoad, useSave } from '../erp/shared';
 import * as api from './sales-api';
 import { cents, decimal, quantity, todayKarachi } from './sales-model';
@@ -69,7 +69,7 @@ function ReceiptRows({args,keyValue,filtered,change,sort,onSort}: SalesRowsProps
     filtered={filtered} emptyTitle="No receipts yet" emptyDescription="Receipts appear here once a payment is recorded against an invoice." columns={[
     {key:'ref',label:'Receipt',sort:'number',render:r=>'REC-'+r.number},
     {key:'party',label:'Customer',render:r=>r.invoice?.customerName},
-    {key:'date',label:'Date',sort:'date',render:r=>isoDay(r.date)},
+    {key:'date',label:'Date',sort:'date',render:r=>showDay(r.date)},
     {key:'account',label:'Account',render:r=>r.account?.name??r.method},
     {key:'amount',label:'Amount',sort:'amount',render:r=>money(r.amount)},
     {key:'status',label:'Status',render:r=><Status tone={r.reversedOn?'warning':'success'}>{r.reversedOn?'Reversed':'Recorded'}</Status>},
@@ -81,7 +81,7 @@ function InvoiceRows({args,keyValue,filtered,change,sort,onSort}: SalesRowsProps
     filtered={filtered} emptyTitle="No invoices yet" emptyDescription="Issue your first sales invoice to start tracking receivables."
     emptyAction={<ActionLink variant="primary" to="/sales/new">New invoice</ActionLink>} columns={[
     {key:'ref',label:'Invoice',sort:'number',render:r=>'INV-'+r.number},
-    {key:'party',label:'Customer',render:r=>r.customerName}, {key:'date',label:'Date',sort:'date',render:r=>isoDay(r.date)},
+    {key:'party',label:'Customer',render:r=>r.customerName}, {key:'date',label:'Date',sort:'date',render:r=>showDay(r.date)},
     {key:'status',label:'Status',render:r=><Status tone={r.effectiveStatus==='PAID'?'success':isUndone(r)?'warning':'neutral'}>{saleStatus(r)}</Status>},
     {key:'total',label:'Total',sort:'amount',render:r=>money(r.total)},
     {key:'due',label:'Outstanding',render:r=>owes(r)?money(r.outstanding):'—'},
@@ -93,7 +93,7 @@ function InvoiceDetail({id}: {id:string}) {
   return <section><PageHeader title={load.data?'Invoice INV-'+load.data.number:'Sales invoice'}
     actions={<><Back to="/sales" label="Invoices"/>{load.data&&<PrintButton/>}</>}/>
     <Result load={load}>{row=><>
-      <Document title={'Sales invoice INV-'+row.number} issued={row.state==='POSTED'?row.issuedAs:undefined}><div className="document-summary"><span>{row.customerName}</span><span>{isoDay(row.date)}</span><Status>{saleStatus(row)}</Status></div>
+      <Document title={'Sales invoice INV-'+row.number} issued={row.state==='POSTED'?row.issuedAs:undefined}><div className="document-summary"><span>{row.customerName}</span><span>{showDay(row.date)}</span><Status>{saleStatus(row)}</Status></div>
         <Table rows={row.lines} columns={[
           {key:'product',label:'Product',render:r=>r.productName},
           {key:'quantity',label:'Quantity',render:r=>r.cansPerBundle?`${r.quantity} bundles × ${r.cansPerBundle}`:r.quantity},
@@ -113,7 +113,7 @@ function InvoiceDetail({id}: {id:string}) {
       </Document>
       {row.receipts.length>0&&<Panel title="Receipts"><Table rows={row.receipts} rowHref={r=>'/sales/receipts/'+r.id} columns={[
         {key:'number',label:'Receipt',render:r=>'REC-'+r.number},
-        {key:'date',label:'Date',render:r=>isoDay(r.date)},{key:'amount',label:'Amount',render:r=>money(r.amount)},
+        {key:'date',label:'Date',render:r=>showDay(r.date)},{key:'amount',label:'Amount',render:r=>money(r.amount)},
         {key:'account',label:'Account',render:r=>r.account?.name??r.method},{key:'status',label:'Status',render:r=>r.reversedOn?'Reversed':'Recorded'},
       ]}/></Panel>}
       <Allocations rows={row.allocations} side="source" done={load.retry}/>
@@ -148,9 +148,9 @@ function ReceiptDetail({id}: {id:string}) {
     <Result load={load}>{r=><><Document title={'Customer receipt REC-'+r.number} issued={r.issuedAs}>
       <dl className="checks"><div><dt>Customer</dt><dd>{r.invoice?.customerName}</dd></div>
         <div><dt>Invoice</dt><dd><ActionLink to={'/sales/invoices/'+r.invoiceId}>INV-{r.invoice?.number}</ActionLink></dd></div>
-        <div><dt>Date</dt><dd>{isoDay(r.date)}</dd></div><div><dt>Amount</dt><dd>{money(r.amount)}</dd></div>
+        <div><dt>Date</dt><dd>{showDay(r.date)}</dd></div><div><dt>Amount</dt><dd>{money(r.amount)}</dd></div>
         <div><dt>Account</dt><dd>{r.account?.name??r.method}</dd></div><div><dt>Reference</dt><dd>{r.reference||'—'}</dd></div>
-        {r.reversedOn&&<div><dt>Reversed</dt><dd>{isoDay(r.reversedOn)} · {r.reversalReason}</dd></div>}
+        {r.reversedOn&&<div><dt>Reversed</dt><dd>{showDay(r.reversedOn)} · {r.reversalReason}</dd></div>}
       </dl>{r.notes&&<p>{r.notes}</p>}
     </Document>{!r.reversedOn&&!r.accountId&&<Notice>This receipt was recorded before payment accounts existed, so reversing it changes no account balance.</Notice>}
       {!r.reversedOn&&<ReversalForm label="Reverse receipt" saved="Receipt reversed." post={body=>resource('/sales/receipts/'+id+'/reverse','POST',body)} done={load.retry}/>}</>}</Result>
@@ -203,9 +203,9 @@ function Movements({id}: {id:string}) {
   const load=useLoad(s=>api.listMovements(id,page,size,s,{from,to}),[id,from,to,page,size].join('/'));
   return <section><PageHeader title="Stock movements" actions={<Back to="/finished-stock" label="Inventory"/>}/><Panel><FilterBar active={!!(from||to)} onClear={()=>set({from:'',to:'',page:1})}>
     <DateFilter from={from} to={to} onChange={(from,to)=>set({from,to,page:1})}/></FilterBar><Result load={load}>{result=><>
-    <Table rows={result.data} rowHref={r=>r.invoiceId?'/sales/invoices/'+r.invoiceId:r.transactionId?'/transactions/'+r.transactionId:undefined} rowLabel={r=>labelKind(r.kind)+' on '+isoDay(r.date)}
+    <Table rows={result.data} rowHref={r=>r.invoiceId?'/sales/invoices/'+r.invoiceId:r.transactionId?'/transactions/'+r.transactionId:undefined} rowLabel={r=>labelKind(r.kind)+' on '+showDay(r.date)}
       emptyTitle="No stock movements" emptyDescription="Production, sales, adjustments and damage for this product will be listed here." columns={[
-      {key:'date',label:'Date',render:r=>isoDay(r.date)}, {key:'kind',label:'Movement',render:r=>labelKind(r.kind)},
+      {key:'date',label:'Date',render:r=>showDay(r.date)}, {key:'kind',label:'Movement',render:r=>labelKind(r.kind)},
       {key:'qty',label:'Quantity',render:r=>r.cansPerBundle?`${r.quantity} bundles × ${r.cansPerBundle}`:r.quantity},
       {key:'ref',label:'Source',render:r=>r.invoiceId?'Invoice':r.transactionId?'Transaction':'Opening stock'},
       {key:'notes',label:'Notes',render:r=>r.notes||'—'},

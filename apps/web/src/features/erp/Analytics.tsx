@@ -9,9 +9,13 @@ import { page, query, resource } from './api';
 import { apiQuery, breakdownGroup, breakdownOrder, productVariant, businessDate, reportPeriod } from '../../app/query-contract';
 import { measure, type Unit } from '../materials/material-model';
 import { wholeList } from '../../app/whole-list';
+import { Bars, Columns, Donut, chartInk, TrendArea, type Step } from './Charts';
 import { Document, Pager, PrintButton, Result, Table, ExportButtons, exportRows, type ExportFormat, labelKind, money, useLoad } from './shared';
+import { showDay } from '../../app/dates';
 
 type Trend = {date:string;sales:string;purchases:string;expenses:string;production:string};
+type Point = Trend&{cogs:string|null;inventoryLoss:string|null;net:string|null};
+type Series = {step:Step;points:Point[]};
 type Summary = {
   asOf:string;
   financial:{sales:string;returns:string;discounts:string;purchases:string;expenses:string;billedExpenses:string;cogs:string|null;gross:string|null;net:string|null;
@@ -20,7 +24,7 @@ type Summary = {
   stock:{quantity:string;tracked:number;low:number;valuation:string|null};
   lowStock:{id:string;name:string;quantity:number;threshold:number}[];
   lowMaterials:{id:string;name:string;unit:Unit;quantity:string;threshold:string}[];
-  trend:Trend[];expenses:{label:string;amount:string}[];cashFlow:{label:string;amount:string}[];
+  trend:Trend[];series:Series;expenses:{label:string;amount:string}[];cashFlow:{label:string;amount:string}[];
 };
 type Period = 'today'|'yesterday'|'week'|'month'|'year'|'custom';
 const periods: {id:Period;name:string}[]=[{id:'today',name:'Today'},{id:'yesterday',name:'Yesterday'},{id:'week',name:'This week'},{id:'month',name:'This month'},
@@ -62,32 +66,43 @@ function Metric({label,value,icon,detail,tone='green',href,series}: {label:strin
     <div className="metric-figure"><strong>{value}</strong>{series&&<Sparkline data={series} label={label}/>}</div>
     {detail&&<span className="metric-detail">{detail}</span>}</article>;
 }
-function TrendChart({rows}: {rows:Trend[]}) {
-  const [{series},set]=useListState({series:'sales'});
-  const metric=series==='purchases'||series==='expenses'?series:'sales';
-  const setMetric=(series:string)=>set({series});
-  const [hover,setHover]=useState<Trend>();
-  const visible=rows.slice(-35);
-  const highest=Math.max(1,...visible.map(r=>Math.abs(Number(r[metric]))));
-  const peak=visible.reduce((best,r)=>Math.abs(Number(r[metric]))>Math.abs(Number(best[metric]))?r:best,visible[0]??{date:'',sales:'0',purchases:'0',expenses:'0',production:'0'});
-  const text=metric==='sales'?'Sales':metric==='purchases'?'Purchases':'Expenses';
-  return <Panel title="Business trends"><div className="chart-toolbar"><div className="chart-options" role="group" aria-label="Chart series">
-    {(['sales','purchases','expenses'] as const).map(key=><button type="button" aria-pressed={key===metric} key={key} onClick={()=>{setMetric(key);setHover(undefined);}}>{labelKind(key)}</button>)}
-  </div>{hover&&<output className="chart-tooltip">{hover.date} · {money(hover[metric])}</output>}</div>{visible.length?<><div className="trend-chart" role="group" aria-label={text+' by transaction date'}>
-    {visible.map(r=><button className="trend-column" type="button" key={r.date} onMouseEnter={()=>setHover(r)} onFocus={()=>setHover(r)} onClick={()=>setHover(r)} aria-label={r.date+' · '+money(r[metric])}><span className={'trend-bar '+(Number(r[metric])<0?'negative':'')}
-      style={{height:Math.max(Number(r[metric])===0?1:3,Math.abs(Number(r[metric]))/highest*100)+'%'}} aria-hidden="true"/></button>)}
-    </div><div className="chart-axis"><span>{visible[0].date}</span>
-      {/* Read the peak off the row itself: recomputing it from the bar heights
-          would print a float where the server sent an exact decimal. */}
-      <span className="chart-peak">Tallest bar {money(peak[metric].replace('-',''))}</span><span>{visible.at(-1)?.date}</span></div>
-    {rows.length>visible.length&&<small>Showing the latest {visible.length} active dates in the selected period.</small>}
-  </>:<div className="chart-empty"><CircleDollarSign size={24}/><p>Sales, purchases and expenses will appear here after posting.</p></div>}</Panel>;
+const units=(value:string)=>BigInt(value).toLocaleString('en-PK')+' units';
+const trends={sales:'Net sales',purchases:'Purchases',expenses:'Operating expenses',production:'Production'} as const;
+type TrendKey=keyof typeof trends;
+function TrendPanel({series}:{series:Series}) {
+  const [{series:selected},set]=useListState({series:'sales'});
+  const metric:TrendKey=selected in trends?selected as TrendKey:'sales';
+  const total=metric==='production'?units:money;
+  return <Panel title="Business trends"><div className="chart-options" role="group" aria-label="Chart series">
+    {(Object.keys(trends) as TrendKey[]).map(key=><button type="button" aria-pressed={key===metric} key={key} onClick={()=>set({series:key})}>{key==='expenses'?'Expenses':labelKind(key)}</button>)}
+  </div><TrendArea step={series.step} format={total} empty="Sales, purchases, expenses and production will appear here after posting."
+    series={{label:trends[metric],color:chartInk[metric]}} points={series.points.map(p=>({date:p.date,values:[p[metric]]}))}/></Panel>;
 }
-function Breakdown({rows,title}: {rows:Summary['expenses'];title:string}) {
-  const max=Math.max(1,...rows.map(r=>Math.abs(Number(r.amount))));
-  return <Panel title={title}>{rows.length?<div className="expense-bars">{rows.slice(0,8).map(r=><div key={r.label}><div><span>{r.label}</span><strong>{money(r.amount)}</strong></div>
-    <span className="expense-track"><i style={{width:Math.abs(Number(r.amount))/max*100+'%'}}/></span></div>)}</div>
-    :<div className="chart-empty"><Receipt size={24}/><p>No expense entries for this period.</p></div>}</Panel>;
+function ProfitPanel({series}:{series:Series}) {
+  return <Panel title={'Net profit estimate by '+series.step}><Columns step={series.step} format={money} bySign empty="Profit will appear here after sales are posted."
+    stacks={[[{label:'Net profit',color:chartInk.profit}]]} points={series.points.map(p=>({date:p.date,values:[p.net]}))}/></Panel>;
+}
+function SalesCostPanel({series}:{series:Series}) {
+  return <Panel title={'Sales against costs by '+series.step}><Columns step={series.step} format={money} empty="Sales and costs will appear here after posting."
+    stacks={[[{label:'Net sales',color:chartInk.sales}],[{label:'Cost of goods sold',color:chartInk.cogs},{label:'Operating expenses',color:chartInk.expenses},{label:'Inventory loss',color:chartInk.loss}]]}
+    points={series.points.map(p=>({date:p.date,values:[p.sales,p.cogs,p.expenses,p.inventoryLoss]}))}/></Panel>;
+}
+function MoneyMovedPanel({series}:{series:Series}) {
+  return <Panel title={'Sales, purchases and expenses by '+series.step}><Columns step={series.step} format={money} empty="Sales, purchases and expenses will appear here after posting."
+    stacks={[[{label:'Net sales',color:chartInk.sales}],[{label:'Purchases',color:chartInk.purchases}],[{label:'Operating expenses',color:chartInk.expenses}]]}
+    points={series.points.map(p=>({date:p.date,values:[p.sales,p.purchases,p.expenses]}))}/></Panel>;
+}
+function CostMixPanel({financial:f}:{financial:Summary['financial']}) {
+  return <Panel title="Where the costs went">{f.cogs===null||f.inventoryLoss===null
+    ?<div className="chart-empty"><Receipt size={24}/><p>Unavailable while a sale or a stock loss in this period has no recorded cost.</p></div>
+    :<Donut format={money} total="Total costs" empty="No costs in this period." slices={[{label:'Cost of goods sold',value:f.cogs,color:chartInk.cogs},
+      {label:'Operating expenses',value:f.expenses,color:chartInk.expenses},{label:'Inventory loss',value:f.inventoryLoss,color:chartInk.loss}]}/>}</Panel>;
+}
+function ExpensePanel({rows}:{rows:Summary['expenses']}) {
+  return <Panel title="Expenses by category"><Bars rows={rows} format={money} color={chartInk.expenses} first={6} empty="No expense entries for this period."/></Panel>;
+}
+function CashFlowPanel({rows}:{rows:Summary['cashFlow']}) {
+  return <Panel title="Money in and out"><Bars rows={rows.map(r=>({...r,label:labelKind(r.label)}))} format={money} empty="No money moved in this period."/></Panel>;
 }
 
 export function Dashboard() {
@@ -95,7 +110,7 @@ export function Dashboard() {
   const load=useSummary(range);
   return <section className="dashboard"><PageHeader title="Overview" description="Sales, cash and factory operations" actions={<ActionLink variant="primary" to="/sales/new">New invoice <ArrowRight size={16}/></ActionLink>}/>
     {filters}
-    <Result load={load}>{({asOf,financial:f,positions:p,stock:s,lowStock,lowMaterials,trend,expenses})=><>
+    <Result load={load}>{({asOf,financial:f,positions:p,stock:s,lowStock,lowMaterials,trend,series,expenses,cashFlow})=><>
       <article className="finance-hero">
         <header><span><CircleDollarSign size={17}/> Net profit estimate</span><ActionLink size="sm" to={'/profit-loss'+query({period:'custom',...range})}>Profit &amp; loss <ArrowRight size={14}/></ActionLink></header>
         <strong className={f.net?.startsWith('-')?'bad':undefined}>{money(f.net)}</strong>
@@ -109,8 +124,9 @@ export function Dashboard() {
         <Metric label="Purchases" value={money(f.purchases)} icon={<ShoppingCart size={18}/>} tone="blue" href={'/purchases'+query(range)} series={trend.map(row=>Number(row.purchases))}/>
         <Metric label="Operating expenses" value={money(f.expenses)} icon={<ArrowDownLeft size={18}/>} tone="amber" href={'/expenses'+query(range)} series={trend.map(row=>Number(row.expenses))}/>
       </div>
-      <div className="dashboard-charts"><TrendChart rows={trend}/><Breakdown rows={expenses} title="Expenses by category"/></div>
-      <p>Balances and stock at close of {asOf}.</p>
+      <div className="dashboard-charts"><TrendPanel series={series}/><ExpensePanel rows={expenses}/></div>
+      <div className="dashboard-charts"><ProfitPanel series={series}/><CashFlowPanel rows={cashFlow}/></div>
+      <p>Balances and stock at close of {showDay(asOf)}.</p>
       <div className="metric-grid">
         <Metric href="/reports?group=customer-balances" label="Customer receivables" value={money(p.receivable)} icon={<Receipt size={18}/>} detail={p.invoiceCount+' outstanding invoices'}/>
         <Metric href="/reports?group=supplier-balances" label="Supplier payables" value={money(p.payable)} icon={<ShoppingCart size={18}/>} tone="amber" detail={p.billCount+' outstanding bills'}/>
@@ -149,7 +165,7 @@ function FinanceResults({summary,profit}: {summary:Summary;profit:boolean}) {
       {Number(f.billedExpenses)!==0?' Operating expenses include '+money(f.billedExpenses)+' of services and supplies on purchase bills.':''}</p>}
     {profit&&<p>Inventory loss is stock recorded as damaged, and returned goods that could not be resold, at the standard cost on that day. It is not part of cost of goods sold, so do not enter it again as an expense. Stock adjustments are not included.
       {f.uncostedLosses>0?' '+f.uncostedLosses+(f.uncostedLosses===1?' loss has':' losses have')+' no recorded cost, so the loss and net profit are unavailable; the known part is '+money(f.inventoryLossKnown)+'. Open the entry under Damaged stock to supply its cost.':''}</p>}
-    {!profit&&<><p>Receivables, payables, cash, bank and stock are at close of {summary.asOf}. Stock is valued at today’s standard unit costs.</p><h2>Cash flow by posting type</h2><Table rows={summary.cashFlow.map(r=>({...r,id:r.label}))} columns={[
+    {!profit&&<><p>Receivables, payables, cash, bank and stock are at close of {showDay(summary.asOf)}. Stock is valued at today’s standard unit costs.</p><h2>Cash flow by posting type</h2><Table rows={summary.cashFlow.map(r=>({...r,id:r.label}))} columns={[
       {key:'category',label:'Posting',render:r=>labelKind(r.label)},{key:'amount',label:'Net amount',render:r=>money(r.amount)},
     ]}/></>}
   </>;
@@ -197,7 +213,10 @@ function ReportBreakdown({range}: {range:{from:string;to:string}}) {
     {products&&<p>Gross is before invoice discounts and charges. Net shares those across each invoice’s products and matches total sales.</p>}
     {group.endsWith('balances')&&<p>Balances include all entries through the end date.</p>}
     {error&&<Notice tone="danger">Could not export the report.</Notice>}
-    <Result load={load}>{result=><><Table rows={result.data} rowHref={destination} filtered={!!search||!!variant}
+    <Result load={load}>{result=><>{order==='value'&&number===1&&result.data.length>1&&<div className="report-chart">
+      <h3>{result.meta.total>10?'Top 10':'All '+result.data.length}{products?', gross':''}</h3>
+      <Bars rows={result.data.slice(0,10).map(r=>({label:r.name,amount:r.amount}))} format={quantity?units:money} color={chartInk[quantity?'production':group==='supplier-purchases'||group==='supplier-balances'?'purchases':'sales']} empty=""/></div>}
+      <Table rows={result.data} rowHref={destination} filtered={!!search||!!variant}
       emptyTitle="Nothing to report" emptyDescription="No posted records fall in the selected period for this breakdown."
       columns={[{key:'name',label:'Name',render:r=>r.name},
       {key:'value',label:quantity?'Quantity':products?'Gross':'Value',render:r=>quantity?r.amount:money(r.amount)},
@@ -212,8 +231,12 @@ export function Reports({profit=false}: {profit?:boolean}) {
   const heading=profit?'Profit & loss':'Reports';
   return <section><PageHeader title={heading} actions={load.data&&<PrintButton label="Print or save as PDF"/>}/>
     {filters}
+    {load.data&&(profit?<>
+      <div className="dashboard-charts"><SalesCostPanel series={load.data.series}/><CostMixPanel financial={load.data.financial}/></div>
+      <div className="dashboard-charts"><ProfitPanel series={load.data.series}/><ExpensePanel rows={load.data.expenses}/></div>
+    </>:<div className="dashboard-charts"><MoneyMovedPanel series={load.data.series}/><CashFlowPanel rows={load.data.cashFlow}/></div>)}
     <Result load={load}>{summary=><Document title={profit?heading:'Financial and cash flow summary'}>
-      <p>{range.from||'First transaction'} to {range.to||'today'} · PKR</p><FinanceResults summary={summary} profit={profit}/>
+      <p>{range.from?showDay(range.from):'First transaction'} to {range.to?showDay(range.to):'today'} · PKR</p><FinanceResults summary={summary} profit={profit}/>
     </Document>}</Result>
     {!profit&&<>
       <ReportBreakdown key={range.from+'/'+range.to} range={range}/>

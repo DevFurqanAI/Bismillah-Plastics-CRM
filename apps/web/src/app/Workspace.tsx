@@ -21,6 +21,7 @@ import { TransactionDetail, TransactionList, TransactionNew, transactionRoutes }
 import { page as listPage, type BusinessKind, type Register } from '../features/erp/api';
 import { apiQuery } from './query-contract';
 import { groups, navigation, pageLabel, parentPage, roleLabel } from './navigation';
+import { showMoment } from './dates';
 
 const icons = {dashboard:LayoutDashboard,customers:Users,invoices:ReceiptText,payments:Wallet,ledger:BookOpen,
   suppliers:Truck,products:Package,materials:Layers,inventory:Boxes,production:Factory,accounts:Building2,expense:ReceiptText,
@@ -327,7 +328,7 @@ export function Workspace(){
           <Route path="/administration" element={isAdmin?<Administration/>:<AccessDenied/>}/>
           <Route path="/account" element={<section><PageHeader title="My profile" actions={<ActionLink to="/security">Account security</ActionLink>}/>
             <Panel><dl className="checks"><div><dt>Name</dt><dd>{identity.data.displayName}</dd></div><div><dt>Email</dt><dd>{identity.data.email}</dd></div>
-              <div><dt>Role</dt><dd>{roleLabel(access.role)}</dd></div><div><dt>Session expires (Pakistan)</dt><dd>{new Date(identity.expiresAt).toLocaleString('en-PK',{timeZone:'Asia/Karachi'})}</dd></div></dl>
+              <div><dt>Role</dt><dd>{roleLabel(access.role)}</dd></div><div><dt>Session expires (Pakistan)</dt><dd>{showMoment(identity.expiresAt)}</dd></div></dl>
               <Button onClick={()=>void refresh()} disabled={busy}>Verify session</Button></Panel></section>}/>
           <Route path="/unconfirmed" element={<UnconfirmedPage/>}/>
           <Route path="/security" element={<SecurityPage/>}/>

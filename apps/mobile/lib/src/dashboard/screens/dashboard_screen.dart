@@ -14,6 +14,7 @@ import '../../common/widgets/period_chips.dart';
 import '../../registers/register_models.dart';
 import '../../sales/sales_repository.dart';
 import '../../transactions/transaction_models.dart';
+import '../../reports/report_charts.dart';
 import '../dashboard_models.dart';
 import '../dashboard_repository.dart';
 
@@ -111,7 +112,7 @@ class _DashboardBody extends ConsumerWidget {
         if (summary.isEmpty)
           const _EmptyState()
         else ...[
-          _SectionTitle('Performance', subtitle: _rangeLabel(preset)),
+          _SectionTitle('Performance', subtitle: preset.range.label),
           _TileGrid(
             children: [
               _StatTile(
@@ -160,6 +161,13 @@ class _DashboardBody extends ConsumerWidget {
                   : 'Net profit cannot be calculated for this period because '
                         'some damaged stock has no recorded cost.',
             ),
+          ],
+
+          if (summary.series.points.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            TrendCard(series: summary.series),
+            const SizedBox(height: 12),
+            ProfitCard(series: summary.series),
           ],
 
           const SizedBox(height: 24),
@@ -271,25 +279,16 @@ class _DashboardBody extends ConsumerWidget {
 
           if (summary.expenses.isNotEmpty) ...[
             const SizedBox(height: 24),
-            _SectionTitle('Expenses by category'),
-            _BreakdownCard(rows: summary.expenses),
+            ExpenseCard(rows: summary.expenses),
           ],
 
           if (summary.cashFlow.isNotEmpty) ...[
-            const SizedBox(height: 24),
-            _SectionTitle('Cash flow', subtitle: 'Excludes transfers'),
-            _BreakdownCard(rows: summary.cashFlow),
+            const SizedBox(height: 12),
+            CashFlowCard(rows: summary.cashFlow),
           ],
         ],
       ],
     );
-  }
-
-  static String _rangeLabel(Period preset) {
-    final range = preset.range;
-    return range.from == range.to
-        ? BusinessDate.display(range.from)
-        : '${BusinessDate.display(range.from)} – ${BusinessDate.display(range.to)}';
   }
 }
 
@@ -512,57 +511,6 @@ class _LowStockCard extends StatelessWidget {
         ),
       ),
     );
-  }
-}
-
-class _BreakdownCard extends StatelessWidget {
-  const _BreakdownCard({required this.rows});
-
-  final List<LabelledAmount> rows;
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      margin: EdgeInsets.zero,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-        child: Column(
-          children: [
-            for (final row in rows)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        _humanise(row.label),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    Text(
-                      Money.formatPlain(row.amount),
-                      style: const TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                  ],
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// Cash-flow rows come back as enum labels such as CUSTOMER_RECEIPT.
-  static String _humanise(String label) {
-    if (!label.contains('_') && label != label.toUpperCase()) return label;
-    return label
-        .split('_')
-        .map(
-          (word) => word.isEmpty
-              ? word
-              : word[0].toUpperCase() + word.substring(1).toLowerCase(),
-        )
-        .join(' ');
   }
 }
 

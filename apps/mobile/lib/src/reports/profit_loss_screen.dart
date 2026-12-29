@@ -13,6 +13,7 @@ import '../common/widgets/async_view.dart';
 import '../common/widgets/period_chips.dart';
 import '../dashboard/dashboard_models.dart';
 import '../dashboard/dashboard_repository.dart';
+import 'report_charts.dart';
 
 /// Its own date range, independent of the dashboard's.
 final profitPresetProvider = NotifierProvider<ProfitPresetController, Period>(
@@ -66,10 +67,7 @@ class ProfitLossScreen extends ConsumerWidget {
               ),
               AsyncData(:final value) => RefreshIndicator(
                 onRefresh: () async => ref.invalidate(profitLossProvider),
-                child: _Statement(
-                  financial: value.financial,
-                  range: preset.range,
-                ),
+                child: _Statement(summary: value, range: preset.range),
               ),
               _ => const Center(child: CircularProgressIndicator()),
             },
@@ -81,21 +79,22 @@ class ProfitLossScreen extends ConsumerWidget {
 }
 
 class _Statement extends StatelessWidget {
-  const _Statement({required this.financial, required this.range});
+  const _Statement({required this.summary, required this.range});
 
-  final FinancialSummary financial;
+  final DashboardSummary summary;
   final DateRange range;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final financial = summary.financial;
 
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
       children: [
         Text(
-          '${range.from} to ${range.to}',
+          range.label,
           style: theme.textTheme.bodySmall?.copyWith(color: BrandColors.muted),
         ),
         const SizedBox(height: 16),
@@ -146,6 +145,19 @@ class _Statement extends StatelessWidget {
             ),
           ),
         ),
+
+        if (summary.series.points.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          SalesCostCard(series: summary.series),
+          const SizedBox(height: 12),
+          ProfitCard(series: summary.series),
+        ],
+        const SizedBox(height: 12),
+        CostMixCard(financial: financial),
+        if (summary.expenses.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          ExpenseCard(rows: summary.expenses),
+        ],
 
         if (financial.profitUnavailable) ...[
           const SizedBox(height: 16),

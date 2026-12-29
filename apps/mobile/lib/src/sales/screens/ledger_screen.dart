@@ -56,7 +56,7 @@ class LedgerScreen extends ConsumerWidget {
     [
       for (final entry in await _entries(ref))
         [
-          entry.date,
+          BusinessDate.display(entry.date),
           ledgerLabel(entry.kind),
           entry.reference,
           Money.toRequest(_split(entry.amount).$1),
@@ -89,10 +89,7 @@ class LedgerScreen extends ConsumerWidget {
         fileName: '${scope.path}-statement',
         textColumns: 3,
         summary: [
-          (
-            'Period',
-            range == null ? 'All entries' : '${range.from} to ${range.to}',
-          ),
+          ('Period', range == null ? 'All entries' : range.label),
           ('Balance before range', Money.format(ledger.opening)),
           ('Balance through end date', Money.format(ledger.balance)),
         ],
@@ -100,7 +97,7 @@ class LedgerScreen extends ConsumerWidget {
         rows: [
           for (final entry in entries)
             [
-              entry.date,
+              BusinessDate.display(entry.date),
               ledgerLabel(entry.kind),
               entry.reference,
               Money.formatPlain(_split(entry.amount).$1),

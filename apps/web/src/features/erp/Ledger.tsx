@@ -8,7 +8,7 @@ import { apiQuery, businessDate, recordId } from '../../app/query-contract';
 import { EntryForm } from './Transactions';
 import { PartyPosition } from './Settlement';
 import { wholeList } from '../../app/whole-list';
-import { Back, Document, Pager, Picker, PrintButton, Result, Table, ExportButtons, exportRows, type ExportFormat, isoDay, labelKind, money, useLoad } from './shared';
+import { Back, Document, Pager, Picker, PrintButton, Result, Table, ExportButtons, exportRows, type ExportFormat, showDay, labelKind, money, useLoad } from './shared';
 
 type Entry = {id:string; date:string; kind:string; reference:string; notes:string; amount:string; balance:string};
 type LedgerResponse = Page<Entry> & {name:string; balance:string; opening:string};
@@ -54,7 +54,7 @@ function LedgerRecords({scope,id}: {scope:'customers'|'suppliers'|'accounts';id:
     setExporting(true);setExportError(false);
     try {
       const rows=await wholeList<Entry>(p=>getLedger(path+apiQuery('/erp/ledgers',{from,to,page:p,pageSize:100})));
-      await exportRows(format,scope+'-statement',headers,rows.map(r=>[isoDay(r.date),labelKind(r.kind),r.reference,...split(r.amount),r.balance,r.notes]));
+      await exportRows(format,scope+'-statement',headers,rows.map(r=>[showDay(r.date),labelKind(r.kind),r.reference,...split(r.amount),r.balance,r.notes]));
     }catch{setExportError(true);}finally{setExporting(false);}
   }
   return <>
@@ -71,7 +71,7 @@ function LedgerRecords({scope,id}: {scope:'customers'|'suppliers'|'accounts';id:
       :{party:id,kind:scope==='customers'?owing?'CUSTOMER_OPENING' as const:'CUSTOMER_OPENING_CREDIT' as const:owing?'SUPPLIER_OPENING' as const:'SUPPLIER_OPENING_ADVANCE' as const})}
       done={()=>{setOpening(false);load.retry();}}/>}
     <Result load={load}>{result=><><Document title={captions[scope]+' · '+result.name}>
-      <div className="document-summary"><span>{from||'From first entry'} to {to||'today'}</span><span>Page {result.meta.page} of {Math.max(1,result.meta.totalPages)}</span></div>
+      <div className="document-summary"><span>{from?showDay(from):'From first entry'} to {to?showDay(to):'today'}</span><span>Page {result.meta.page} of {Math.max(1,result.meta.totalPages)}</span></div>
       <dl className="checks sales-totals"><div><dt>Balance before range</dt><dd>{money(result.opening)}</dd></div>
         <div><dt>Balance through end date</dt><dd>{money(result.balance)}</dd></div></dl>
       {/* The same figure means opposite things per ledger, so say which. */}
@@ -79,7 +79,7 @@ function LedgerRecords({scope,id}: {scope:'customers'|'suppliers'|'accounts';id:
       <Table rows={result.data.map(r=>({...r,id:r.id+':'+r.kind}))} rowHref={sourceLink} rowLabel={r=>r.reference||labelKind(r.kind)}
         filtered={!!(from||to)} emptyTitle="No entries" emptyDescription={account?'This account has no postings yet.':'This ledger has no postings yet. Record an opening balance or a transaction to start it.'} columns={[
         {key:'ref',label:headers[2],render:r=>r.reference||labelKind(r.kind)},
-        {key:'date',label:headers[0],render:r=>isoDay(r.date)},{key:'kind',label:headers[1],render:r=>labelKind(r.kind)},{key:'debit',label:headers[3],render:r=>money(split(r.amount)[0])},
+        {key:'date',label:headers[0],render:r=>showDay(r.date)},{key:'kind',label:headers[1],render:r=>labelKind(r.kind)},{key:'debit',label:headers[3],render:r=>money(split(r.amount)[0])},
         {key:'credit',label:headers[4],render:r=>money(split(r.amount)[1])},{key:'balance',label:headers[5],render:r=>money(r.balance)},
         {key:'notes',label:headers[6],render:r=>r.notes||'—'},
       ]}/>

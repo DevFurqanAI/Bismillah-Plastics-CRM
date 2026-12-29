@@ -175,6 +175,11 @@ class AppShell extends ConsumerWidget {
         actions: actions,
       ),
       drawer: const _AppDrawer(),
+      // Android only sends Back to an app that has asked for it, and Flutter does
+      // not ask when a drawer opens: Back would leave the app with the menu open.
+      // The navigator above corrects a false when the screen itself needs Back.
+      onDrawerChanged: (open) =>
+          NavigationNotification(canHandlePop: open).dispatch(context),
       body: Column(
         children: [
           const UnconfirmedBanner(),

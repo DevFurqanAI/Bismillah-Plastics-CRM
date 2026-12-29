@@ -24,7 +24,7 @@ test('a posting whose answer was lost is finished with the same key and body', a
   await assert.rejects(pay('k1'));
   assert.ok(sent[0].stored.includes('k1'), 'written down before it was sent');
   const first = sent[0].body;
-  assert.equal(unconfirmed()[0].label, 'Invoice payment of PKR 20.00 dated 2026-12-27');
+  assert.equal(unconfirmed()[0].label, 'Invoice payment of PKR 20.00 dated 27 Dec 2026');
   // As after a reload: nothing but storage carries over.
   openJournal();openJournal('a');
   answer(saved);
@@ -175,7 +175,7 @@ test('a new customer, supplier or product whose answer was lost is the same requ
   }
 });
 test('returns and allocations are named in the list of unconfirmed entries', async () => {
-  for (const [path, label] of [['/sales/invoices/i/returns','Return of goods dated 2026-12-27'], ['/erp/allocations','Allocation of a payment dated 2026-12-27'], ['/erp/allocations/a/release','Removal of an allocation dated 2026-12-27']]) {
+  for (const [path, label] of [['/sales/invoices/i/returns','Return of goods dated 27 Dec 2026'], ['/erp/allocations','Allocation of a payment dated 27 Dec 2026'], ['/erp/allocations/a/release','Removal of an allocation dated 27 Dec 2026']]) {
     fresh();
     answer(lost);
     await assert.rejects(resource(path, 'POST', {requestId:'k', date:'2026-12-27'}));

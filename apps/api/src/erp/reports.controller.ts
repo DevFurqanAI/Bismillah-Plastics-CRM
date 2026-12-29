@@ -35,7 +35,7 @@ export class ReportsController {
   @Get('summary') @RequireAccess({permissions: ['erp.read']})
   @ApiOperation({summary: 'Dashboard summary: P&L, receivables/payables, cash/bank, stock valuation, low stock, trend and expense breakdown for a date range'})
   @ApiZodQuery(rangeSchema)
-  @ApiRecord('Summary figures as exact decimal strings. `financial`, `trend`, `expenses` and `cashFlow` cover the selected period. `positions`, `stock` and `lowStock` are balances at the close of `asOf`. `cogs`, `gross` and `net` are estimates from the standard cost recorded on each sale, and null when any sold line lacks one. `inventoryLoss` is stock written off at the cost recorded when it was damaged. `valuation` prices the stock at today’s standard cost and is null when an in-stock product has none.', contract.summary)
+  @ApiRecord('Summary figures as exact decimal strings. `financial`, `trend`, `series`, `expenses` and `cashFlow` cover the selected period. `positions`, `stock` and `lowStock` are balances at the close of `asOf`. `cogs`, `gross` and `net` are estimates from the standard cost recorded on each sale, and null when any sold line lacks one. `inventoryLoss` is stock written off at the cost recorded when it was damaged. `valuation` prices the stock at today’s standard cost and is null when an in-stock product has none.', contract.summary)
   summary(@Query(new SchemaPipe(rangeSchema)) q: z.output<typeof rangeSchema>) {
     const start = q.from ?? '0001-01-01';
     const today = businessDateAt(new Date());
@@ -146,6 +146,54 @@ export class ReportsController {
         )
         SELECT date::text, sum(sales)::text sales, sum(purchases)::text purchases, sum(expenses)::text expenses, sum(production)::text production
           FROM activity WHERE date BETWEEN ${start}::date AND ${end}::date GROUP BY date ORDER BY date`;
+      // The same rules as `financial`, one step at a time, so the steps add up to
+      // it. Days suit a chart of about a month; anything longer is by month.
+      const span = q.from ? (Date.parse(end) - Date.parse(q.from)) / 86400000 : Infinity;
+      const step = span <= 45 ? 'day' : 'month';
+      const points = await tx.$queryRaw<{date: string; sales: string; purchases: string; expenses: string; production: string; cogs: string | null; inventoryLoss: string | null; net: string | null}[]>`
+        WITH invoices AS (
+          SELECT id, reverses_id, date_trunc(${step}, date::timestamp)::date step, total * CASE WHEN reverses_id IS NULL THEN 1 ELSE -1 END amount FROM sale_invoices
+          WHERE state = 'POSTED' AND date BETWEEN ${start}::date AND ${end}::date
+        ), entries AS (
+          SELECT id, reverses_id, invoice_id, kind, date_trunc(${step}, date::timestamp)::date step, amount, CASE WHEN reverses_id IS NULL THEN 1 ELSE -1 END sign FROM business_transactions
+          WHERE state = 'POSTED' AND date BETWEEN ${start}::date AND ${end}::date
+        ), sold AS (
+          SELECT step, root, product_id, sum(quantity) quantity, sum(quantity*unit_cost) cost, bool_or(unit_cost IS NULL) uncosted FROM (
+            SELECT i.step, coalesce(i.reverses_id, i.id) root, l.product_id, l.quantity::bigint quantity, l.unit_cost FROM invoices i JOIN sale_lines l ON l.invoice_id = i.id
+            UNION ALL SELECT t.step, t.invoice_id, l.product_id, -l.quantity::bigint * t.sign, l.unit_cost FROM entries t JOIN business_lines l ON l.transaction_id = t.id WHERE t.kind = 'SALE_RETURN'
+          ) units GROUP BY step, root, product_id
+        ), costs AS (
+          SELECT step, coalesce(sum(cost),0) cogs, bool_or(uncosted AND quantity <> 0) unknown FROM sold GROUP BY step
+        ), lost AS (
+          SELECT step, root, product_id, sum(quantity*unit_cost) cost, bool_or(unit_cost IS NULL) uncosted FROM (
+            SELECT t.step, coalesce(t.reverses_id, t.id) root, l.product_id, CASE WHEN t.kind = 'DAMAGE' THEN coalesce(l.unit_cost, (SELECT c.corrected_cost FROM cost_corrections c
+                JOIN business_lines o ON o.id = c.line_id WHERE o.transaction_id = coalesce(t.reverses_id, t.id) ORDER BY c.number DESC LIMIT 1)) ELSE l.unit_cost END unit_cost,
+              CASE WHEN t.kind = 'DAMAGE' THEN -l.quantity::bigint ELSE l.damaged_quantity::bigint * t.sign END quantity
+            FROM entries t JOIN business_lines l ON l.transaction_id = t.id WHERE t.kind IN ('DAMAGE','SALE_RETURN')
+          ) units GROUP BY step, root, product_id HAVING sum(quantity) <> 0
+        ), losses AS (
+          SELECT step, coalesce(sum(cost),0) loss, bool_or(uncosted) unknown FROM lost GROUP BY step
+        ), activity AS (
+          SELECT step, amount sales, 0::numeric purchases, 0::numeric expenses, 0::bigint production FROM invoices
+          UNION ALL SELECT step, CASE WHEN kind = 'SALE_RETURN' THEN -amount*sign ELSE 0 END,
+            CASE kind WHEN 'PURCHASE' THEN amount*sign WHEN 'PURCHASE_RETURN' THEN -amount*sign ELSE 0 END, CASE WHEN kind = 'EXPENSE' THEN amount*sign ELSE 0 END, 0
+            FROM entries WHERE kind IN ('SALE_RETURN','PURCHASE','PURCHASE_RETURN','EXPENSE')
+          UNION ALL SELECT t.step, 0, 0, (l.total-l.discount+l.charges)*t.sign, 0 FROM entries t JOIN supply_lines l ON l.transaction_id = t.id
+            WHERE t.kind = 'PURCHASE' AND l.category_id IS NOT NULL
+          UNION ALL SELECT t.step, 0, 0, 0, l.quantity FROM entries t JOIN business_lines l ON l.transaction_id = t.id WHERE t.kind = 'PRODUCTION'
+        ), totals AS (
+          SELECT step, sum(sales) sales, sum(purchases) purchases, sum(expenses) expenses, sum(production) production FROM activity GROUP BY step
+        ), steps AS (
+          -- Quiet steps are points too, or the time axis would lie. Months start at
+          -- the first with any activity, so "all time" does not begin in year one.
+          SELECT generate_series(CASE WHEN ${step} = 'day' THEN ${start}::date ELSE (SELECT min(step) FROM (SELECT step FROM totals UNION ALL SELECT step FROM losses) active) END::timestamp,
+            ${end < today ? end : today}::date::timestamp, ('1 ' || ${step})::interval)::date step
+        ), figures AS (
+          SELECT s.step, coalesce(t.sales,0) sales, coalesce(t.purchases,0) purchases, coalesce(t.expenses,0) expenses, coalesce(t.production,0) production,
+            CASE WHEN NOT coalesce(c.unknown,false) THEN coalesce(c.cogs,0) END cogs, CASE WHEN NOT coalesce(l.unknown,false) THEN coalesce(l.loss,0) END loss
+          FROM steps s LEFT JOIN totals t ON t.step = s.step LEFT JOIN costs c ON c.step = s.step LEFT JOIN losses l ON l.step = s.step
+        )
+        SELECT step::text date, sales::text, purchases::text, expenses::text, production::text, cogs::text, loss::text "inventoryLoss", (sales-cogs-loss-expenses)::text net FROM figures ORDER BY step`;
       const expenses = await tx.$queryRaw<AmountRow[]>`
         WITH spent AS (
           SELECT t.date, t.reverses_id, t.category_id, t.amount FROM business_transactions t WHERE t.kind='EXPENSE' AND t.state='POSTED'
@@ -168,7 +216,7 @@ export class ReportsController {
           WHERE kind NOT IN ('TRANSFER','OPENING','ACCOUNT_OPENING_CORRECTION') AND date BETWEEN ${start}::date AND ${end}::date
           GROUP BY kind ORDER BY kind`;
       return single({asOf: end, costBasis: 'STANDARD_COST_AT_SALE' as const, valuationBasis: 'CURRENT_STANDARD_COST' as const,
-        financial, positions, stock, lowStock, lowMaterials, trend, expenses, cashFlow});
+        financial, positions, stock, lowStock, lowMaterials, trend, series: {step, points}, expenses, cashFlow});
     }, {isolationLevel: 'RepeatableRead'});
   }
   @Get('breakdown') @RequireAccess({permissions: ['erp.read']})

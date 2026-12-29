@@ -258,7 +258,7 @@ PrintableDocument financialDocument(
 ) => PrintableDocument(
   title: 'Financial and cash flow summary',
   fileName: 'financial-summary-${range.from}-to-${range.to}',
-  summary: [('Period', '${range.from} to ${range.to}')],
+  summary: [('Period', range.label)],
   totals: financialFigures(summary),
   headers: summary.cashFlow.isEmpty
       ? const []
@@ -275,7 +275,7 @@ PrintableDocument profitDocument(DashboardSummary summary, DateRange range) {
   return PrintableDocument(
     title: 'Profit & loss',
     fileName: 'profit-and-loss-${range.from}-to-${range.to}',
-    summary: [('Period', '${range.from} to ${range.to}')],
+    summary: [('Period', range.label)],
     totals: [
       ('Net sales', Money.format(f.sales)),
       ('Sales returns', Money.format(f.returns)),

@@ -341,7 +341,7 @@ class _MovementsSheet extends ConsumerWidget {
       [
         for (final row in rows.map(MaterialMovement.fromJson))
           [
-            row.date,
+            BusinessDate.display(row.date),
             row.label,
             '${row.quantity}',
             material.unit.label,

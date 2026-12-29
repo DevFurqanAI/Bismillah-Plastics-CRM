@@ -22,7 +22,7 @@ import '../common/widgets/period_chips.dart';
 import '../dashboard/dashboard_models.dart';
 import '../dashboard/dashboard_repository.dart';
 import '../masters/master_models.dart';
-import '../sales/sales_models.dart';
+import 'report_charts.dart';
 
 /// The financial summary, and the seven groupings the breakdown endpoint
 /// supports.
@@ -86,7 +86,7 @@ final reportGroupProvider =
 
 class ReportGroupController extends Notifier<ReportGroup> {
   @override
-  ReportGroup build() => ReportGroup.customerSales;
+  ReportGroup build() => ReportGroup.financial;
 
   void select(ReportGroup group) => state = group;
 }
@@ -305,6 +305,18 @@ class _FinancialSummary extends ConsumerWidget {
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.only(bottom: 32),
           children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+              child: Column(
+                spacing: 12,
+                children: [
+                  if (value.series.points.isNotEmpty)
+                    ActivityCard(series: value.series),
+                  if (value.cashFlow.isNotEmpty)
+                    CashFlowCard(rows: value.cashFlow),
+                ],
+              ),
+            ),
             for (final (label, amount) in financialFigures(value))
               row(label, amount),
             Padding(
@@ -314,17 +326,6 @@ class _FinancialSummary extends ConsumerWidget {
                 style: theme.textTheme.bodySmall,
               ),
             ),
-            if (value.cashFlow.isNotEmpty) ...[
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Text(
-                  'Cash flow by posting type',
-                  style: theme.textTheme.titleSmall,
-                ),
-              ),
-              for (final item in value.cashFlow)
-                row(ledgerLabel(item.label), Money.format(item.amount)),
-            ],
           ],
         ),
       ),

@@ -171,6 +171,9 @@ export const summary = z.object({
   lowStock: z.array(z.object({ id, name: text, quantity: count, threshold: count })),
   lowMaterials: z.array(z.object({ id, name: text, unit, quantity: amount, threshold: amount })),
   trend: z.array(z.object({ date: calendarDate, sales: money, purchases: money, expenses: money, production: wholeText })),
+  series: z.object({ step: z.enum(['day', 'month']).describe('Days for a period of up to 46 days, otherwise months.'),
+    points: z.array(z.object({ date: calendarDate.describe('The day, or the first day of the month.'), sales: money, purchases: money, expenses: money, production: wholeText,
+      cogs: nullable(money), inventoryLoss: nullable(money), net: nullable(money) })) }).describe('The figures of `financial` over time, by the same rules, for charts. Quiet days are included, and quiet months after the first active one; nothing after today. A cost is null only for the step that lacks it.'),
   expenses: labelled, cashFlow: labelled,
 });
 export const breakdownRow = z.object({ id, name: text, amount: money.describe('PKR, or units for the production groupings.'), net: nullable(money) });

@@ -51,7 +51,7 @@ class TransactionListScreen extends ConsumerWidget {
         for (final tx in rows.map(Transaction.fromJson))
           [
             tx.reference_,
-            tx.date,
+            BusinessDate.display(tx.date),
             tx.partyName,
             tx.items,
             tx.employeeName,

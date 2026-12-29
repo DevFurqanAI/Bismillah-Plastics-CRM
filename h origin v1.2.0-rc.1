@@ -1,0 +1,171 @@
+[33mtag v1.2.0-rc.1[m
+Tagger: Furqan_Arshad <arshadfurqan031@gmail.com>
+Date:   Mon Dec 28 23:14:30 2026 +0500
+
+Manufacturing release candidate: raw materials, recycling, production, inventory separation, mobile parity and reliability improvements
+
+[33mcommit c38c9e3b1e19fc78ece7984c4e920ae8e476cc4a[m[33m ([m[1;36mHEAD[m[33m -> [m[1;32mmain[m[33m, [m[1;33mtag: [m[1;33mv1.2.0-rc.1[m[33m)[m
+Author: Furqan_Arshad <arshadfurqan031@gmail.com>
+Date:   Mon Dec 28 23:14:17 2026 +0500
+
+    feat: implement manufacturing workflows and strengthen web and mobile reliability
+    
+    Introduce raw material inventory, material and service purchases, scrap recycling, separate pure and recycled products, and material consumption during production. Improve mobile feature parity, financial integrity, audit history, duplicate prevention, search, reporting and regression coverage.
+
+ .gitignore                                         |     1 [32m+[m
+ CHANGELOG.md                                       |    24 [32m+[m
+ README.md                                          |     6 [32m+[m[31m-[m
+ apps/api/package.json                              |     1 [32m+[m
+ .../20261228000000_material_kinds/migration.sql    |     7 [32m+[m
+ .../20261228010000_materials/migration.sql         |    86 [32m+[m
+ .../20261228020000_product_variants/migration.sql  |    46 [32m+[m
+ apps/api/prisma/schema.prisma                      |    99 [32m+[m
+ apps/api/src/app.module.ts                         |     3 [32m+[m[31m-[m
+ apps/api/src/auth/access.guard.ts                  |     4 [32m+[m[31m-[m
+ apps/api/src/auth/auth.service.ts                  |    34 [32m+[m[31m-[m
+ apps/api/src/auth/bootstrap-cli.ts                 |    31 [32m+[m[31m-[m
+ apps/api/src/auth/bootstrap.ts                     |    28 [32m+[m
+ apps/api/src/auth/session.ts                       |    11 [32m+[m[31m-[m
+ apps/api/src/common/http/contract.ts               |    30 [32m+[m[31m-[m
+ apps/api/src/common/utils/quantity.ts              |    17 [32m+[m
+ apps/api/src/common/utils/search.ts                |    39 [32m+[m
+ apps/api/src/database/database.service.ts          |     2 [32m+[m[31m-[m
+ apps/api/src/erp/erp.controller.ts                 |    16 [32m+[m[31m-[m
+ apps/api/src/erp/erp.schemas.ts                    |    45 [32m+[m[31m-[m
+ apps/api/src/erp/erp.service.ts                    |    65 [32m+[m[31m-[m
+ apps/api/src/erp/materials.ts                      |   110 [32m+[m
+ apps/api/src/erp/posting.ts                        |     4 [32m+[m[31m-[m
+ apps/api/src/erp/registers.controller.ts           |    10 [32m+[m[31m-[m
+ apps/api/src/erp/registers.service.ts              |    54 [32m+[m[31m-[m
+ apps/api/src/erp/reports.controller.ts             |    60 [32m+[m[31m-[m
+ apps/api/src/erp/return-math.ts                    |    48 [32m+[m[31m-[m
+ apps/api/src/erp/returns.service.ts                |    86 [32m+[m[31m-[m
+ apps/api/src/erp/settlement.ts                     |    15 [32m+[m[31m-[m
+ apps/api/src/masters/master.controller.ts          |    18 [32m+[m[31m-[m
+ apps/api/src/masters/master.schemas.ts             |     6 [32m+[m
+ apps/api/src/masters/master.service.ts             |    62 [32m+[m[31m-[m
+ apps/api/src/materials/material.controller.ts      |    71 [32m+[m
+ apps/api/src/materials/material.module.ts          |     6 [32m+[m
+ apps/api/src/materials/material.schemas.ts         |    29 [32m+[m
+ apps/api/src/materials/material.service.ts         |   115 [32m+[m
+ apps/api/src/sales/sales.controller.ts             |     2 [32m+[m[31m-[m
+ apps/api/src/sales/sales.schemas.ts                |     5 [32m+[m[31m-[m
+ apps/api/src/sales/sales.service.ts                |    15 [32m+[m[31m-[m
+ apps/api/test/acceptance-database.test.mjs         |    38 [32m+[m[31m-[m
+ apps/api/test/acceptance.mjs                       |    49 [32m+[m[31m-[m
+ apps/api/test/audit-database.test.mjs              |    82 [32m+[m
+ apps/api/test/browser-database.test.mjs            |    99 [32m+[m[31m-[m
+ apps/api/test/contract-database.test.mjs           |    23 [32m+[m[31m-[m
+ apps/api/test/device-database.test.mjs             |    32 [32m+[m[31m-[m
+ apps/api/test/erp-database.test.mjs                |    26 [32m+[m[31m-[m
+ apps/api/test/erp.test.mjs                         |    22 [32m+[m[31m-[m
+ apps/api/test/finance-database.test.mjs            |    34 [32m+[m[31m-[m
+ apps/api/test/hardening-database.test.mjs          |     8 [32m+[m[31m-[m
+ apps/api/test/live-harness.mjs                     |     6 [32m+[m[31m-[m
+ apps/api/test/materials-database.test.mjs          |   308 [32m+[m
+ apps/api/test/mobile-client-database.test.mjs      |    22 [32m+[m[31m-[m
+ apps/api/test/remediation-database.test.mjs        |     4 [32m+[m[31m-[m
+ apps/api/test/request-safety-database.test.mjs     |    29 [32m+[m[31m-[m
+ apps/api/test/settlement-database.test.mjs         |    26 [32m+[m[31m-[m
+ apps/api/test/upgrade-database.test.mjs            |    29 [32m+[m[31m-[m
+ apps/mobile/README.md                              |    12 [32m+[m[31m-[m
+ apps/mobile/android/app/build.gradle.kts           |     5 [32m+[m
+ apps/mobile/assets/fonts/NotoSans-Bold.ttf         |   Bin [31m0[m -> [32m631484[m bytes
+ apps/mobile/assets/fonts/NotoSans-Regular.ttf      |   Bin [31m0[m -> [32m621572[m bytes
+ apps/mobile/assets/fonts/OFL.txt                   |    93 [32m+[m
+ apps/mobile/integration_test/device_test.dart      |    46 [32m+[m
+ .../src/administration/administration_screen.dart  |    12 [32m+[m[31m-[m
+ apps/mobile/lib/src/api/api_client.dart            |     9 [32m+[m
+ apps/mobile/lib/src/api/submission.dart            |    53 [32m+[m[31m-[m
+ apps/mobile/lib/src/common/after_posting.dart      |     5 [32m+[m
+ apps/mobile/lib/src/common/business_date.dart      |    29 [32m+[m
+ apps/mobile/lib/src/common/document.dart           |   317 [32m+[m
+ apps/mobile/lib/src/common/paged_query.dart        |    56 [32m+[m[31m-[m
+ apps/mobile/lib/src/common/record_documents.dart   |   306 [32m+[m
+ apps/mobile/lib/src/common/share_file.dart         |   184 [32m+[m
+ apps/mobile/lib/src/common/widgets/app_shell.dart  |     1 [32m+[m
+ .../lib/src/common/widgets/list_filters.dart       |   334 [32m+[m
+ apps/mobile/lib/src/common/widgets/paged_list.dart |    56 [32m+[m
+ .../lib/src/common/widgets/period_chips.dart       |    82 [32m+[m
+ .../lib/src/common/widgets/record_picker.dart      |    45 [32m+[m[31m-[m
+ .../lib/src/common/widgets/submission_ui.dart      |    35 [32m+[m[31m-[m
+ apps/mobile/lib/src/config/api_config.dart         |     2 [32m+[m[31m-[m
+ .../mobile/lib/src/dashboard/dashboard_models.dart |    50 [32m+[m[31m-[m
+ .../lib/src/dashboard/dashboard_repository.dart    |    16 [32m+[m[31m-[m
+ .../src/dashboard/screens/dashboard_screen.dart    |    91 [32m+[m[31m-[m
+ apps/mobile/lib/src/masters/master_models.dart     |    43 [32m+[m
+ .../src/masters/screens/master_detail_screen.dart  |    24 [32m+[m
+ .../src/masters/screens/master_form_screen.dart    |    56 [32m+[m[31m-[m
+ .../src/masters/screens/master_list_screen.dart    |    18 [32m+[m[31m-[m
+ apps/mobile/lib/src/materials/material_models.dart |   277 [32m+[m
+ .../lib/src/materials/material_repository.dart     |   181 [32m+[m
+ .../mobile/lib/src/materials/material_screens.dart |   859 [32m++[m
+ .../mobile/lib/src/materials/material_widgets.dart |   339 [32m+[m
+ .../lib/src/registers/register_repository.dart     |     5 [31m-[m
+ .../registers/screens/register_form_screen.dart    |    20 [32m+[m[31m-[m
+ .../registers/screens/register_list_screen.dart    |    19 [32m+[m
+ .../mobile/lib/src/reports/profit_loss_screen.dart |    63 [32m+[m[31m-[m
+ apps/mobile/lib/src/reports/reports_screen.dart    |   321 [32m+[m[31m-[m
+ apps/mobile/lib/src/router.dart                    |    24 [32m+[m
+ apps/mobile/lib/src/sales/sales_models.dart        |    58 [32m+[m
+ apps/mobile/lib/src/sales/sales_repository.dart    |   106 [32m+[m[31m-[m
+ .../src/sales/screens/customer_prices_screen.dart  |     1 [32m+[m
+ .../lib/src/sales/screens/inventory_screen.dart    |    60 [32m+[m[31m-[m
+ .../src/sales/screens/invoice_detail_screen.dart   |    17 [32m+[m[31m-[m
+ .../lib/src/sales/screens/invoice_list_screen.dart |     7 [32m+[m[31m-[m
+ .../lib/src/sales/screens/ledger_screen.dart       |   176 [32m+[m[31m-[m
+ .../lib/src/sales/screens/receipt_screens.dart     |    19 [32m+[m[31m-[m
+ .../src/transactions/screens/return_screen.dart    |    64 [32m+[m[31m-[m
+ .../screens/transaction_detail_screen.dart         |   109 [32m+[m[31m-[m
+ .../screens/transaction_form_screen.dart           |   252 [32m+[m[31m-[m
+ .../screens/transaction_list_screen.dart           |    63 [32m+[m[31m-[m
+ apps/mobile/lib/src/transactions/settlement.dart   |    35 [32m+[m[31m-[m
+ .../lib/src/transactions/transaction_models.dart   |    81 [32m+[m[31m-[m
+ .../src/transactions/transaction_repository.dart   |    39 [32m+[m[31m-[m
+ apps/mobile/pubspec.lock                           |   128 [32m+[m
+ apps/mobile/pubspec.yaml                           |     4 [32m+[m
+ apps/mobile/test/dashboard_test.dart               |    11 [32m+[m[31m-[m
+ apps/mobile/test/documents_test.dart               |   289 [32m+[m
+ apps/mobile/test/layout_test.dart                  |     6 [32m+[m
+ apps/mobile/test/live_server_test.dart             |    83 [32m+[m[31m-[m
+ apps/mobile/test/materials_test.dart               |   292 [32m+[m
+ apps/mobile/test/query_contract_test.dart          |    78 [32m+[m
+ apps/mobile/test/submission_test.dart              |   111 [32m+[m[31m-[m
+ apps/mobile/test/support/month.json                |     2 [32m+[m[31m-[m
+ apps/mobile/test/transaction_test.dart             |    21 [32m+[m[31m-[m
+ apps/web/package.json                              |     2 [32m+[m[31m-[m
+ apps/web/src/app/Unconfirmed.tsx                   |    19 [32m+[m[31m-[m
+ apps/web/src/app/Workspace.tsx                     |    35 [32m+[m[31m-[m
+ apps/web/src/app/navigation.ts                     |     4 [32m+[m[31m-[m
+ apps/web/src/app/query-contract.ts                 |    15 [32m+[m[31m-[m
+ apps/web/src/app/submissions.ts                    |     6 [32m+[m[31m-[m
+ apps/web/src/components/Filters.tsx                |    14 [32m+[m[31m-[m
+ apps/web/src/components/RecordPicker.tsx           |    34 [32m+[m[31m-[m
+ apps/web/src/features/erp/Analytics.tsx            |    35 [32m+[m[31m-[m
+ apps/web/src/features/erp/Registers.tsx            |     8 [32m+[m[31m-[m
+ apps/web/src/features/erp/Settlement.tsx           |    34 [32m+[m[31m-[m
+ apps/web/src/features/erp/Transactions.tsx         |    82 [32m+[m[31m-[m
+ apps/web/src/features/erp/api.ts                   |     9 [32m+[m[31m-[m
+ apps/web/src/features/erp/document-form.tsx        |    26 [32m+[m[31m-[m
+ apps/web/src/features/erp/shared.tsx               |     8 [32m+[m[31m-[m
+ apps/web/src/features/masters/MasterPages.tsx      |    38 [32m+[m[31m-[m
+ apps/web/src/features/masters/master-api.ts        |     3 [32m+[m[31m-[m
+ apps/web/src/features/masters/master-model.ts      |    22 [32m+[m[31m-[m
+ apps/web/src/features/materials/MaterialForms.tsx  |   166 [32m+[m
+ apps/web/src/features/materials/MaterialPages.tsx  |   163 [32m+[m
+ apps/web/src/features/materials/material-model.ts  |    73 [32m+[m
+ apps/web/src/features/sales/SalesPages.tsx         |    27 [32m+[m[31m-[m
+ apps/web/src/features/sales/sales-api.ts           |     7 [32m+[m[31m-[m
+ apps/web/src/features/sales/sales-model.ts         |     1 [32m+[m
+ apps/web/src/styles/globals.css                    |     2 [32m+[m[31m-[m
+ apps/web/test/master.test.mjs                      |    16 [32m+[m[31m-[m
+ apps/web/test/materials.test.mjs                   |    47 [32m+[m
+ apps/web/test/query-contract.test.mjs              |     2 [32m+[m[31m-[m
+ apps/web/test/submissions.test.mjs                 |    25 [32m+[m[31m-[m
+ docs/api-changelog.md                              |    19 [32m+[m
+ docs/manufacturing.md                              |    51 [32m+[m
+ docs/operations.md                                 |    14 [32m+[m[31m-[m
+ docs/remediation.md                                |     4 [32m+[m[31m-[m
+ openapi-v1.json                                    | 10026 [32m++++++++++++++++[m[31m---[m
+ package.json                                       |     1 [32m+[m
+ 156 files changed, 17397 insertions(+), 1989 deletions(-)

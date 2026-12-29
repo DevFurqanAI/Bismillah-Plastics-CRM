@@ -8,7 +8,8 @@ import { useAuth } from '../auth/AuthProvider';
 import { todayKarachi } from '../sales/sales-model';
 import { getRegister, getSettings, page, resource, type Account, type Employee, type Ref, type Register, type Settings } from './api';
 import { apiQuery, listStatus } from '../../app/query-contract';
-import { Back, DateField, Notes, Pager, Result, SaveStatus, Table, isoDay, money, useLoad, useSave } from './shared';
+import { Back, DateField, Notes, Pager, Result, SaveStatus, Table, isoDay, showDay, money, useLoad, useSave } from './shared';
+import { showMoment } from '../../app/dates';
 
 const names = {accounts:'Accounts',employees:'Employees','expense-categories':'Expense categories'};
 const singular = {accounts:'account',employees:'employee','expense-categories':'expense category'};
@@ -86,7 +87,7 @@ function EditorForm({register,row,reload}: {register:Register;row?:Ref & Partial
         <label className="ui-field">Account type<select value={values.kind} disabled={!!row} onChange={e=>assign('kind',e.target.value as Account['kind'])}>
           <option value="CASH">Cash</option><option value="BANK">Bank</option></select></label>
         <Field label="Banking details" value={values.details} maxLength={300} onChange={e=>assign('details',e.target.value)}/>
-        {row?<dl className="checks"><div><dt>Opening date</dt><dd>{values.openingDate}</dd></div><div><dt>Opening balance</dt><dd>{money(values.openingBalance)}</dd></div></dl>
+        {row?<dl className="checks"><div><dt>Opening date</dt><dd>{showDay(values.openingDate)}</dd></div><div><dt>Opening balance</dt><dd>{money(values.openingBalance)}</dd></div></dl>
           :<><DateField label="Opening date" value={values.openingDate} onChange={v=>assign('openingDate',v)}/>
             <Field label="Opening balance (PKR)" required inputMode="decimal" value={values.openingBalance} onChange={e=>assign('openingBalance',e.target.value)}/></>}
       </>}
@@ -149,7 +150,7 @@ export function Administration() {
     ]}/><Pager meta={result.meta} change={(page,size)=>set({page,size})}/></>}</Result></Panel>
     <Panel title="Audit history"><Result load={audit}>{result=><><Table rows={result.data} columns={[
       {key:'action',label:'Action',render:r=>r.action.toLowerCase().replaceAll('_',' ').replace(/^./,c=>c.toUpperCase())},
-      {key:'date',label:'Date (Pakistan)',render:r=>new Date(r.createdAt).toLocaleString('en-PK',{timeZone:'Asia/Karachi'})},
+      {key:'date',label:'Date (Pakistan)',render:r=>showMoment(r.createdAt)},
       // A null name means the record it referred to no longer exists. Saying
       // so beats printing the identifier it used to have.
       {key:'actor',label:'Changed by',render:r=>r.actorName??'Account removed'},
